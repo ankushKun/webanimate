@@ -1,11 +1,11 @@
-import { Message, MessageHandlerInput, MessageType } from "../types"
+import { Message, MessageHandlerInput, MessageType, HighlightElementResponse } from "../types"
 import { startInspection, stopInspection, isInspecting, highlightElementFromTimeline, clearTimelineHighlight } from "./selection"
 
 console.log('[WebAnimate] Content script loaded')
 
 
 
-function handleInspectElement(message: Message) {
+function handleInspectElement(message: Message): void {
     const shouldStart = message.payload?.start
 
     if (shouldStart && !isInspecting) {
@@ -15,24 +15,43 @@ function handleInspectElement(message: Message) {
     }
 }
 
-function handleHighlightElement(message: Message) {
+function handleHighlightElement(message: Message, sendResponse: (response: HighlightElementResponse) => void): void {
     const elementInfo = message.payload
     if (elementInfo) {
-        highlightElementFromTimeline(elementInfo)
+        const result = highlightElementFromTimeline(elementInfo)
+        const response: HighlightElementResponse = { success: true, ...result }
+        console.log('[WebAnimate] Highlight response:', response)
+        sendResponse(response)
+    } else {
+        const response: HighlightElementResponse = { success: false, found: false, error: 'No element info provided' }
+        console.log('[WebAnimate] Highlight error - no element info')
+        sendResponse(response)
     }
 }
 
 // Triggers when a message is sent from the side panel or background
-chrome.runtime.onMessage.addListener(({ message }: MessageHandlerInput) => {
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    console.log('[WebAnimate] Content script received message:', request)
+    // Extract the nested message structure that was sent from utils.ts
+    const message: Message = request?.message || request
+    console.log('[WebAnimate] Extracted message:', message, 'type:', message?.type)
+
+    if (!message || !message.type) {
+        console.warn('[WebAnimate] Invalid message format:', request)
+        return
+    }
+
     switch (message.type) {
         case MessageType.INSPECT_ELEMENT:
             handleInspectElement(message)
             break
         case MessageType.HIGHLIGHT_ELEMENT:
-            handleHighlightElement(message)
-            break
+            handleHighlightElement(message, sendResponse)
+            return true // Indicates we will send a response asynchronously
         case MessageType.CLEAR_HIGHLIGHT:
             clearTimelineHighlight()
             break
+        default:
+            console.warn('[WebAnimate] Unknown message type:', message.type)
     }
 })

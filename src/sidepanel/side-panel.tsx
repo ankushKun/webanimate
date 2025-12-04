@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
-import { SquareDashedMousePointer, X, Copy, Check, ArrowRight, Magnet, Trash2 } from 'lucide-react'
+import { SquareDashedMousePointer, X, Copy, Check, ArrowRight, Magnet, Trash2, ArrowUp, ArrowDown } from 'lucide-react'
 import { cn, sendMessageToTab } from '../lib/utils'
-import { ElementInfo, MessageHandlerInput, MessageType } from '../types'
+import { ElementInfo, MessageHandlerInput, MessageType, HighlightElementResponse } from '../types'
 import { useTab } from '../hooks/use-tab'
 import { Timeline, TimelineAction, TimelineRow } from "@xzdarcy/react-timeline-editor"
 import { nanoid } from "nanoid"
@@ -9,17 +9,21 @@ import { nanoid } from "nanoid"
 function SidePanel() {
     const [isInspecting, setIsInspecting] = useState(false)
     const [snapEnabled, setSnapEnabled] = useState(false)
-    const [rows, setRows] = useState<TimelineRow[]>([])
+    const [rows, setRows] = useState<TimelineRow[]>([{
+        id: `row-0`,
+        actions: []
+    }])
     const [elements, setElements] = useState<Record<string, ElementInfo>>({})
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null)
+    const [elementNotFound, setElementNotFound] = useState<{ selector: string, elementInfo: ElementInfo } | null>(null)
     const { tabId, tabName, tabActive } = useTab()
 
     useEffect(() => {
         // if esc is pressec cancel inspection
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape' && isInspecting) {
+            if (e.key === 'Escape' && isInspecting && tabId) {
                 setIsInspecting(false)
-                sendMessageToTab(tabId!, { type: MessageType.INSPECT_ELEMENT, payload: { start: false } })
+                sendMessageToTab(tabId, { type: MessageType.INSPECT_ELEMENT, payload: { start: false } })
             }
         }
         window.addEventListener('keydown', handleKeyDown)
@@ -27,11 +31,37 @@ function SidePanel() {
     }, [isInspecting, tabId])
 
     useEffect(() => {
+        if (!tabId) return // Guard against undefined tabId
+
         if (!selectedElement) {
-            sendMessageToTab(tabId!, { type: MessageType.CLEAR_HIGHLIGHT })
+            sendMessageToTab(tabId, { type: MessageType.CLEAR_HIGHLIGHT })
+            setElementNotFound(null)
             return
         }
-        sendMessageToTab(tabId!, { type: MessageType.HIGHLIGHT_ELEMENT, payload: selectedElement })
+
+        // Clear element not found state when selecting a new element
+        setElementNotFound(null)
+
+        // Send highlight message and handle response
+        sendMessageToTab(tabId, { type: MessageType.HIGHLIGHT_ELEMENT, payload: selectedElement })
+            .then((response: HighlightElementResponse | null) => {
+                console.log('[WebAnimate] Side panel received highlight response:', response)
+                if (response && response.success && !response.found) {
+                    // Element not found, update state
+                    console.log('[WebAnimate] Setting elementNotFound state')
+                    setElementNotFound({
+                        selector: response.selector || selectedElement.selector,
+                        elementInfo: selectedElement
+                    })
+                } else if (response && !response.success && response.error) {
+                    console.error('[WebAnimate] Highlight error:', response.error)
+                } else if (!response) {
+                    console.warn('[WebAnimate] No response received from content script')
+                }
+            })
+            .catch((error) => {
+                console.error('[WebAnimate] Error sending highlight message:', error)
+            })
     }, [selectedElement, tabId])
 
     // Listen for element selection from content script
@@ -60,35 +90,29 @@ function SidePanel() {
                         return prevElements
                     })
                     setRows(prevRows => {
-                        if (prevRows.length === 0) {
-                            // Create first row with the action
-                            return [{
-                                id: `row-${prevRows.length}`,
-                                actions: [
-                                    {
-                                        id: `action-${elementInfo.id}`,
-                                        start: 0,
-                                        end: 1,
-                                        effectId: 'some-effect',
-                                    }
-                                ]
-                            }]
-                        } else {
-                            // Add action to the last row
-                            const newRows = [...prevRows]
-                            const lastRow = newRows[newRows.length - 1]
-                            const lastAction = lastRow.actions[lastRow.actions.length - 1]
-                            const newStart = lastAction.end
+                        // Add action to the last row
+                        const newRows = [...prevRows]
 
-                            lastRow.actions.push({
-                                id: `action-${elementInfo.id}`,
-                                start: newStart + 0.01,
-                                end: newStart + 1,
-                                effectId: 'some-effect',
+                        // Ensure we have at least one row
+                        if (newRows.length === 0) {
+                            newRows.push({
+                                id: `row-0`,
+                                actions: []
                             })
-
-                            return newRows
                         }
+
+                        const lastRow = newRows[newRows.length - 1]
+                        const lastAction = lastRow.actions[lastRow.actions.length - 1]
+                        const newStart = lastAction ? lastAction.end : 0
+
+                        lastRow.actions.push({
+                            id: `action-${elementInfo.id}`,
+                            start: lastAction ? newStart + 0.01 : 0,
+                            end: lastAction ? newStart + 1 : 1,
+                            effectId: 'some-effect',
+                        })
+
+                        return newRows
                     })
                     break
             }
@@ -99,9 +123,59 @@ function SidePanel() {
     }, [tabId])
 
     const handleInspectToggle = () => {
+        if (!tabId) return
         const newState = !isInspecting
         setIsInspecting(newState)
-        sendMessageToTab(tabId!, { type: MessageType.INSPECT_ELEMENT, payload: { start: newState } })
+        sendMessageToTab(tabId, { type: MessageType.INSPECT_ELEMENT, payload: { start: newState } })
+    }
+
+    const moveActionToRow = (actionId: string, direction: 'up' | 'down') => {
+        setRows(prevRows => {
+            // Find the action
+            let sourceRowIndex = -1
+            let sourceActionIndex = -1
+
+            for (let i = 0; i < prevRows.length; i++) {
+                const actionIndex = prevRows[i].actions.findIndex(a => a.id === actionId)
+                if (actionIndex !== -1) {
+                    sourceRowIndex = i
+                    sourceActionIndex = actionIndex
+                    break
+                }
+            }
+
+            if (sourceRowIndex === -1) return prevRows
+
+            const newRows = [...prevRows]
+            const targetRowIndex = direction === 'up' ? sourceRowIndex - 1 : sourceRowIndex + 1
+
+            // Remove action from source row
+            const [actionToMove] = newRows[sourceRowIndex].actions.splice(sourceActionIndex, 1)
+
+            // If target row doesn't exist, create it
+            if (targetRowIndex < 0) {
+                newRows.unshift({
+                    id: `row-${nanoid()}`,
+                    actions: [actionToMove]
+                })
+            } else if (targetRowIndex >= newRows.length) {
+                newRows.push({
+                    id: `row-${nanoid()}`,
+                    actions: [actionToMove]
+                })
+            } else {
+                // Add to existing target row
+                newRows[targetRowIndex].actions.push(actionToMove)
+            }
+
+            // Remove source row if empty
+            const adjustedSourceIndex = targetRowIndex < 0 ? sourceRowIndex + 1 : sourceRowIndex
+            if (newRows[adjustedSourceIndex].actions.length === 0) {
+                newRows.splice(adjustedSourceIndex, 1)
+            }
+
+            return newRows
+        })
     }
 
     // const handleClearSelection = () => {
@@ -127,12 +201,14 @@ function SidePanel() {
                                     Go back to <br /><span className='font-semibold text-primary truncate'>{tabName}</span><br /> to continue using WebAnimate
                                 </div>
                                 <button
-                                    onClick={() => chrome.tabs.update(tabId!, { active: true })}
+                                    onClick={() => tabId && chrome.tabs.update(tabId, { active: true })}
+                                    disabled={!tabId}
                                     className={cn(
                                         'flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium',
                                         'text-primary-foreground transition-all duration-200',
                                         'hover:bg-primary/90 hover:shadow-[0_0_20px_rgba(147,255,100,0.3)]',
-                                        'active:scale-95'
+                                        'active:scale-95',
+                                        !tabId && 'opacity-50 cursor-not-allowed'
                                     )}
                                 >
                                     Switch to tab
@@ -166,7 +242,7 @@ function SidePanel() {
                     </button>
                 </div>
                 <div className='w-full' />
-                <div className='inline-flex items-center bg-card/50 backdrop-blur-sm border border-border/50 p-1 mb-2 rounded-xl'>
+                <div className='inline-flex items-center gap-1 bg-card/50 backdrop-blur-sm border border-border/50 p-1 mb-2 rounded-xl'>
                     <button
                         onClick={() => setSnapEnabled(!snapEnabled)}
                         title="Toggle Snapping"
@@ -191,28 +267,38 @@ function SidePanel() {
             <Timeline
                 editorData={rows}
                 effects={{}}
-                onChange={setRows}
+                onChange={(newRows) => setRows(newRows)}
                 autoScroll
                 autoReRender
                 gridSnap={snapEnabled}
+                dragLine={snapEnabled}
                 style={{
                     maxWidth: '100%',
                     height: '150px',
                     borderRadius: '7px',
                 }}
                 getScaleRender={(scale) => <CustomScale scale={scale} />}
-                getActionRender={(action) => <ActionRenderer key={action.id} action={action} elements={elements} selectedElement={selectedElement} setSelectedElement={setSelectedElement} />}
+                getActionRender={(action) => <ActionRenderer key={action.id} action={action} elements={elements} selectedElement={selectedElement} setSelectedElement={setSelectedElement} moveActionToRow={moveActionToRow} />}
             />
 
             {
-                selectedElement && (
+                selectedElement && elementNotFound ? (
+                    <ElementNotFoundBanner
+                        selector={elementNotFound.selector}
+                        element={elementNotFound.elementInfo}
+                        onClose={() => {
+                            setSelectedElement(null)
+                            setElementNotFound(null)
+                        }}
+                    />
+                ) : selectedElement ? (
                     <ElementDetailsPanel
                         element={selectedElement}
                         rows={rows}
                         setRows={setRows}
                         onClose={() => setSelectedElement(null)}
                     />
-                )
+                ) : null
             }
 
         </div>
@@ -228,13 +314,50 @@ const CustomScale = (props: { scale: number }) => {
     return <span className='text-xs text-muted-foreground'> {`${min}:${second}`} </span>
 }
 
-const ActionRenderer = (props: { action: TimelineAction, elements: Record<string, ElementInfo>, selectedElement: ElementInfo | null, setSelectedElement: (element: ElementInfo | null) => void }) => {
-    const { action, elements, selectedElement, setSelectedElement } = props;
+const ActionRenderer = (props: {
+    action: TimelineAction,
+    elements: Record<string, ElementInfo>,
+    selectedElement: ElementInfo | null,
+    setSelectedElement: (element: ElementInfo | null) => void,
+    moveActionToRow: (actionId: string, direction: 'up' | 'down') => void
+}) => {
+    const { action, elements, selectedElement, setSelectedElement, moveActionToRow } = props;
+    const [hovered, setHovered] = useState(false)
     const elementId = action.id.replace('action-', '')
     const element = elements[elementId]
-    return <div className={cn('rounded flex items-center justify-center h-full select-none', selectedElement?.id === elementId ? 'bg-primary/10' : '')}
-        onClick={() => { element?.id === selectedElement?.id ? setSelectedElement(null) : setSelectedElement(element) }}>
+    const selfSelected = element?.id === selectedElement?.id
+
+    const handleClick = () => {
+        if (!element) return
+        if (selfSelected) {
+            setSelectedElement(null)
+        } else {
+            setSelectedElement(element)
+        }
+    }
+
+    const handleMoveUp = (e: React.MouseEvent) => {
+        e.preventDefault()
+        e.stopPropagation()
+        moveActionToRow(action.id, 'up')
+    }
+
+    const handleMoveDown = (e: React.MouseEvent) => {
+        e.preventDefault()
+        e.stopPropagation()
+        moveActionToRow(action.id, 'down')
+    }
+
+    return <div className={cn('rounded-sm flex items-center justify-center gap-1 h-full select-none relative', selfSelected ? 'bg-primary/10' : '')}
+        onClick={handleClick}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+    >
         <div className='truncate'>{element?.tagName}</div>
+        {(selfSelected || hovered) && <div className='flex flex-col items-center justify-center w-fit absolute right-3'>
+            <ArrowUp size={14} className='cursor-pointer hover:text-primary transition-colors' onClick={handleMoveUp} />
+            <ArrowDown size={14} className='cursor-pointer hover:text-primary transition-colors' onClick={handleMoveDown} />
+        </div>}
     </div>
 }
 
@@ -246,7 +369,7 @@ const ElementDetailsPanel = (props: {
 }) => {
     const { element, rows, setRows, onClose } = props
 
-    // Find the action for this element
+    // Find the action for this element (recalculate on every render to get fresh data)
     const findAction = (): { action: TimelineAction, rowIndex: number, actionIndex: number } | null => {
         for (let i = 0; i < rows.length; i++) {
             const row = rows[i]
@@ -271,19 +394,18 @@ const ElementDetailsPanel = (props: {
         )
     }
 
-    const { action } = actionData
+    const { action, rowIndex, actionIndex } = actionData
     const duration = action.end - action.start
 
     const updateAction = (updates: Partial<TimelineAction>) => {
         const newRows = [...rows]
-        const { rowIndex, actionIndex } = actionData
-        newRows[rowIndex].actions[actionIndex] = { ...action, ...updates }
+        const currentAction = newRows[rowIndex].actions[actionIndex]
+        newRows[rowIndex].actions[actionIndex] = { ...currentAction, ...updates }
         setRows(newRows)
     }
 
     const deleteAction = () => {
         const newRows = [...rows]
-        const { rowIndex, actionIndex } = actionData
         newRows[rowIndex].actions.splice(actionIndex, 1)
 
         // Remove row if it has no actions
@@ -298,12 +420,12 @@ const ElementDetailsPanel = (props: {
     return (
         <div className='mt-4 p-4 bg-card border border-border rounded-lg space-y-4'>
             {/* Header */}
-            <div className='flex items-center justify-between'>
-                <div className='flex items-center gap-2'>
-                    <div className='text-sm font-semibold text-foreground'>
-                        <span className='text-primary'>{element.tagName}</span>
-                        {element.id && <span className='text-blue-400'>#{element.id}</span>}
-                        {element.className && <span className='text-yellow-400'>.{element.className.split(' ')[0]}</span>}
+            <div className='flex items-center justify-between truncate max-w-full'>
+                <div className='flex items-center gap-2 truncate max-w-full'>
+                    <div className='text-sm font-semibold text-foreground truncate max-w-full'>
+                        <span className='text-primary truncate max-w-full'>{element.tagName}</span>
+                        {element.id && <span className='text-blue-400 truncate max-w-full'>#{element.id}</span>}
+                        {element.className && <span className='text-yellow-400 truncate max-w-full'>.{element.className.split(' ')[0]}</span>}
                     </div>
                 </div>
                 <button
@@ -431,6 +553,57 @@ const ElementDetailsPanel = (props: {
                 <Trash2 size={14} />
                 Delete from Timeline
             </button>
+        </div>
+    )
+}
+
+const ElementNotFoundBanner = (props: {
+    selector: string,
+    element: ElementInfo,
+    onClose: () => void
+}) => {
+    const { selector, element, onClose } = props
+
+    return (
+        <div className='mt-4 p-4 bg-red-400/5 border border-red-400/20 rounded-lg space-y-3'>
+            {/* Header */}
+            <div className='flex items-center justify-between'>
+                <div className='flex items-center gap-2'>
+                    <div className='text-sm font-semibold text-red-400'>
+                        Element Not Found
+                    </div>
+                </div>
+                <button
+                    onClick={onClose}
+                    className='text-muted-foreground hover:text-foreground transition-colors'
+                >
+                    <X size={16} />
+                </button>
+            </div>
+
+            {/* Element Info */}
+            <div className='space-y-2'>
+                <div className='flex items-center gap-2'>
+                    <div className='text-xs text-foreground'>
+                        <span className='text-primary'>{element.tagName}</span>
+                        {element.id && <span className='text-blue-400'>#{element.id}</span>}
+                        {element.className && <span className='text-yellow-400'>.{element.className.split(' ')[0]}</span>}
+                    </div>
+                </div>
+
+                {/* Selector */}
+                <div className='text-xs text-muted-foreground'>
+                    <div className='font-medium mb-1'>Selector:</div>
+                    <div className='font-mono bg-background/50 p-2 rounded border border-border break-all'>
+                        {selector}
+                    </div>
+                </div>
+            </div>
+
+            {/* Message */}
+            <div className='text-xs text-muted-foreground'>
+                This element cannot be found in the current page. It may have been removed or the page structure has changed.
+            </div>
         </div>
     )
 }

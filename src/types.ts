@@ -48,3 +48,13 @@ export type ElementInfo = {
     computedStyle: ElementComputedStyle
     innerText: string | null
 }
+
+// Response types for message handlers
+export type HighlightElementResponse = {
+    success: boolean
+    found: boolean
+    selector?: string
+    error?: string
+}
+
+export type MessageResponse = HighlightElementResponse | null

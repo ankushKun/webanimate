@@ -31,3 +31,5 @@ yarn-error.log*
 *.tmp
 *.temp
 
+.claude
+.cursor

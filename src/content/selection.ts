@@ -300,7 +300,7 @@ function updateTimelineHighlight() {
 }
 
 // Highlight element from timeline selection
-function highlightElementFromTimeline(elementInfo: any) {
+function highlightElementFromTimeline(elementInfo: any): { found: boolean, selector?: string } {
     // Clear any previous timeline highlight
     if (timelineHighlightedElement) {
         clearTimelineHighlight()
@@ -311,7 +311,7 @@ function highlightElementFromTimeline(elementInfo: any) {
 
     if (!element) {
         console.warn('[WebAnimate] Element not found:', elementInfo.selector)
-        return
+        return { found: false, selector: elementInfo.selector }
     }
 
     // Check if element is in view
@@ -346,6 +346,8 @@ function highlightElementFromTimeline(elementInfo: any) {
 
     // Show the highlight overlay
     updateHighlight(element)
+
+    return { found: true }
 }
 
 // Clear timeline highlight

@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
-import { Message } from "../types"
+import { Message, MessageResponse } from "../types"
 
 export function cn(...inputs: ClassValue[]) {
     return twMerge(clsx(inputs))
@@ -26,10 +26,10 @@ export function getDomainName(url: string | undefined): string {
 }
 
 // Safe message sender that handles errors gracefully
-export async function sendMessageToTab(tabId: number, message: Message): Promise<any> {
+export async function sendMessageToTab(tabId: number, message: Message): Promise<MessageResponse> {
     return new Promise((resolve) => {
         // Wrap message to match MessageHandlerInput structure
-        chrome.tabs.sendMessage(tabId, { message }, (response) => {
+        chrome.tabs.sendMessage(tabId, { message }, (response: MessageResponse) => {
             // Check for errors (e.g., no content script)
             const error = chrome.runtime.lastError
             if (error) {
@@ -43,7 +43,7 @@ export async function sendMessageToTab(tabId: number, message: Message): Promise
 }
 
 // Retry sending message with exponential backoff
-export async function sendMessageWithRetry(tabId: number, message: Message, maxRetries = 3): Promise<any> {
+export async function sendMessageWithRetry(tabId: number, message: Message, maxRetries = 3): Promise<MessageResponse> {
     for (let i = 0; i < maxRetries; i++) {
         const response = await sendMessageToTab(tabId, message)
         if (response) return response
