@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { SquareDashedMousePointer, X, Copy, Check, ArrowRight, Magnet } from 'lucide-react'
+import { SquareDashedMousePointer, X, Copy, Check, ArrowRight, Magnet, Trash2 } from 'lucide-react'
 import { cn, sendMessageToTab } from '../lib/utils'
 import { ElementInfo, MessageHandlerInput, MessageType } from '../types'
 import { useTab } from '../hooks/use-tab'
@@ -205,7 +205,14 @@ function SidePanel() {
             />
 
             {
-                selectedElement && JSON.stringify(selectedElement)
+                selectedElement && (
+                    <ElementDetailsPanel
+                        element={selectedElement}
+                        rows={rows}
+                        setRows={setRows}
+                        onClose={() => setSelectedElement(null)}
+                    />
+                )
             }
 
         </div>
@@ -229,4 +236,201 @@ const ActionRenderer = (props: { action: TimelineAction, elements: Record<string
         onClick={() => { element?.id === selectedElement?.id ? setSelectedElement(null) : setSelectedElement(element) }}>
         <div className='truncate'>{element?.tagName}</div>
     </div>
+}
+
+const ElementDetailsPanel = (props: {
+    element: ElementInfo,
+    rows: TimelineRow[],
+    setRows: (rows: TimelineRow[]) => void,
+    onClose: () => void
+}) => {
+    const { element, rows, setRows, onClose } = props
+
+    // Find the action for this element
+    const findAction = (): { action: TimelineAction, rowIndex: number, actionIndex: number } | null => {
+        for (let i = 0; i < rows.length; i++) {
+            const row = rows[i]
+            for (let j = 0; j < row.actions.length; j++) {
+                const action = row.actions[j]
+                const actionElementId = action.id.replace('action-', '')
+                if (actionElementId === element.id) {
+                    return { action, rowIndex: i, actionIndex: j }
+                }
+            }
+        }
+        return null
+    }
+
+    const actionData = findAction()
+
+    if (!actionData) {
+        return (
+            <div className='mt-4 p-4 bg-card border border-border rounded-lg'>
+                <div className='text-sm text-muted-foreground'>Action not found</div>
+            </div>
+        )
+    }
+
+    const { action } = actionData
+    const duration = action.end - action.start
+
+    const updateAction = (updates: Partial<TimelineAction>) => {
+        const newRows = [...rows]
+        const { rowIndex, actionIndex } = actionData
+        newRows[rowIndex].actions[actionIndex] = { ...action, ...updates }
+        setRows(newRows)
+    }
+
+    const deleteAction = () => {
+        const newRows = [...rows]
+        const { rowIndex, actionIndex } = actionData
+        newRows[rowIndex].actions.splice(actionIndex, 1)
+
+        // Remove row if it has no actions
+        if (newRows[rowIndex].actions.length === 0) {
+            newRows.splice(rowIndex, 1)
+        }
+
+        setRows(newRows)
+        onClose()
+    }
+
+    return (
+        <div className='mt-4 p-4 bg-card border border-border rounded-lg space-y-4'>
+            {/* Header */}
+            <div className='flex items-center justify-between'>
+                <div className='flex items-center gap-2'>
+                    <div className='text-sm font-semibold text-foreground'>
+                        <span className='text-primary'>{element.tagName}</span>
+                        {element.id && <span className='text-blue-400'>#{element.id}</span>}
+                        {element.className && <span className='text-yellow-400'>.{element.className.split(' ')[0]}</span>}
+                    </div>
+                </div>
+                <button
+                    onClick={onClose}
+                    className='text-muted-foreground hover:text-foreground transition-colors'
+                >
+                    <X size={16} />
+                </button>
+            </div>
+
+            {/* Selector */}
+            <div className='text-xs text-muted-foreground truncate' title={element.selector}>
+                {element.selector}
+            </div>
+
+            {/* Timeline Controls */}
+            <div className='space-y-2'>
+                <div className='text-xs font-medium text-foreground'>Timeline</div>
+                <div className='grid grid-cols-3 gap-2'>
+                    <div>
+                        <label className='text-xs text-muted-foreground'>Start</label>
+                        <input
+                            type='number'
+                            value={action.start}
+                            onChange={(e) => {
+                                const newStart = parseFloat(e.target.value)
+                                updateAction({ start: newStart, end: newStart + duration })
+                            }}
+                            step='0.1'
+                            className='w-full px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
+                        />
+                    </div>
+                    <div>
+                        <label className='text-xs text-muted-foreground'>End</label>
+                        <input
+                            type='number'
+                            value={action.end}
+                            onChange={(e) => updateAction({ end: parseFloat(e.target.value) })}
+                            step='0.1'
+                            className='w-full px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
+                        />
+                    </div>
+                    <div>
+                        <label className='text-xs text-muted-foreground'>Duration</label>
+                        <input
+                            type='number'
+                            value={duration.toFixed(2)}
+                            onChange={(e) => updateAction({ end: action.start + parseFloat(e.target.value) })}
+                            step='0.1'
+                            className='w-full px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
+                        />
+                    </div>
+                </div>
+            </div>
+
+            {/* Animation Controls */}
+            <div className='space-y-2'>
+                <div className='text-xs font-medium text-foreground'>Animations</div>
+                <div className='space-y-3'>
+                    {/* In Animation */}
+                    <div>
+                        <label className='text-xs text-muted-foreground'>In Animation</label>
+                        <div className='flex gap-2'>
+                            <select
+                                className='flex-1 px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
+                                defaultValue='none'
+                            >
+                                <option value='none'>None</option>
+                                <option value='fade-in'>Fade In</option>
+                                <option value='slide-in-left'>Slide In Left</option>
+                                <option value='slide-in-right'>Slide In Right</option>
+                                <option value='slide-in-up'>Slide In Up</option>
+                                <option value='slide-in-down'>Slide In Down</option>
+                                <option value='scale-in'>Scale In</option>
+                            </select>
+                            <div className='w-20'>
+                                <input
+                                    type='number'
+                                    placeholder='Duration'
+                                    defaultValue='0.3'
+                                    step='0.1'
+                                    min='0'
+                                    className='w-full px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
+                                />
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Out Animation */}
+                    <div>
+                        <label className='text-xs text-muted-foreground'>Out Animation</label>
+                        <div className='flex gap-2'>
+                            <select
+                                className='flex-1 px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
+                                defaultValue='none'
+                            >
+                                <option value='none'>None</option>
+                                <option value='fade-out'>Fade Out</option>
+                                <option value='slide-out-left'>Slide Out Left</option>
+                                <option value='slide-out-right'>Slide Out Right</option>
+                                <option value='slide-out-up'>Slide Out Up</option>
+                                <option value='slide-out-down'>Slide Out Down</option>
+                                <option value='scale-out'>Scale Out</option>
+                            </select>
+                            <div className='w-20'>
+                                <input
+                                    type='number'
+                                    placeholder='Duration'
+                                    defaultValue='0.3'
+                                    step='0.1'
+                                    min='0'
+                                    className='w-full px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
+                                />
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* Delete Button */}
+            <button
+                onClick={deleteAction}
+                className='w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-red-400 bg-red-400/10 border border-red-400/20 rounded-lg hover:bg-red-400/20 transition-colors'
+            >
+                <Trash2 size={14} />
+                Delete from Timeline
+            </button>
+        </div>
+    )
 }
