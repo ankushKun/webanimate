@@ -17,6 +17,7 @@ function SidePanel() {
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null)
     const [elementNotFound, setElementNotFound] = useState<{ selector: string, elementInfo: ElementInfo } | null>(null)
     const timelineRef = useRef<TimelineState>(null)
+    const timelineContainerRef = useRef<HTMLDivElement>(null)
     const [isPlaying, setIsPlaying] = useState(false)
     const [animationStates, setAnimationStates] = useState<Record<string, { inPlayed: boolean, outPlayed: boolean }>>({})
     const { tabId, tabName, tabActive } = useTab()
@@ -141,9 +142,49 @@ function SidePanel() {
         const timeline = timelineRef.current
         const listener = timeline.listener
 
+        // Function to scroll timeline to keep cursor in view
+        // Based on the timeline editor's example: time * (scaleWidth / scale) + startLeft - autoScrollFrom
+        const scrollToKeepCursorVisible = (time: number) => {
+            if (!timelineRef.current || !timelineContainerRef.current) return
+
+            try {
+                // Use the same scale values as defined in Timeline props
+                const scale = 1
+                const scaleWidth = 160
+                const startLeft = 20
+
+                // Calculate the offset from left edge to keep cursor visible
+                // This is the distance from the left edge where we want the cursor to be positioned
+                const containerWidth = timelineContainerRef.current.clientWidth || 800
+                const autoScrollFrom = Math.min(containerWidth * 0.6, 500) // 30% of container or 500px max
+
+                // Calculate scroll position following the example formula:
+                // left = time * (scaleWidth / scale) + startLeft - autoScrollFrom
+                // This positions the cursor at 'autoScrollFrom' pixels from the left edge
+                const pixelsPerSecond = scaleWidth / scale
+                const cursorPosition = time * pixelsPerSecond + startLeft
+                const left = cursorPosition - autoScrollFrom
+
+                // Only scroll if the calculated position is valid (non-negative)
+                if (left >= 0) {
+                    timelineRef.current.setScrollLeft(left)
+                } else {
+                    timelineRef.current.setScrollLeft(0)
+                }
+            } catch (error) {
+                // Silently fail if we can't access timeline internals
+                console.debug('[WebAnimate] Could not scroll timeline:', error)
+            }
+        }
+
         // Listen to time changes (setTimeByTick event)
         const handleTimeChange = (args: { time: number; engine: any }) => {
             const time = args.time
+
+            // Scroll to keep cursor visible only when playing
+            if (timeline.isPlaying) {
+                scrollToKeepCursorVisible(time)
+            }
             // Get all actions sorted by start time
             const allActions = rows.flatMap(row =>
                 row.actions.map(action => ({
@@ -211,6 +252,10 @@ function SidePanel() {
             // Re-hide all elements with in animations when playback ends
             if (tabId) {
                 sendMessageToTab(tabId, { type: MessageType.RESET_HIDDEN_ELEMENTS })
+            }
+            // Reset timeline cursor to start when playback ends
+            if (timelineRef.current) {
+                timelineRef.current.setTime(0)
             }
         }
 
@@ -442,35 +487,40 @@ function SidePanel() {
                 </div>
             </div>
 
-            <Timeline
-                ref={timelineRef}
-                editorData={rows}
-                effects={{}}
-                onChange={(newRows) => setRows(newRows)}
-                autoScroll
-                autoReRender
-                gridSnap={snapEnabled}
-                dragLine={snapEnabled}
-                onClickActionOnly={(e, { action }) => {
-                    // Only called when clicking (not dragging), so safe to select
-                    const elementId = action.id.replace('action-', '')
-                    const element = elements[elementId]
-                    if (element) {
-                        if (selectedElement?.id === element.id) {
-                            setSelectedElement(null)
-                        } else {
-                            setSelectedElement(element)
+            <div ref={timelineContainerRef}>
+                <Timeline
+                    ref={timelineRef}
+                    editorData={rows}
+                    effects={{}}
+                    onChange={(newRows) => setRows(newRows)}
+                    autoScroll
+                    autoReRender
+                    gridSnap={snapEnabled}
+                    dragLine={snapEnabled}
+                    // scale={60}
+                    // scaleWidth={20}
+                    // startLeft={100}
+                    onClickActionOnly={(e, { action }) => {
+                        // Only called when clicking (not dragging), so safe to select
+                        const elementId = action.id.replace('action-', '')
+                        const element = elements[elementId]
+                        if (element) {
+                            if (selectedElement?.id === element.id) {
+                                setSelectedElement(null)
+                            } else {
+                                setSelectedElement(element)
+                            }
                         }
-                    }
-                }}
-                style={{
-                    maxWidth: '100%',
-                    height: '150px',
-                    borderRadius: '7px',
-                }}
-                getScaleRender={(scale) => <CustomScale scale={scale} />}
-                getActionRender={(action) => <ActionRenderer key={action.id} action={action} elements={elements} selectedElement={selectedElement} setSelectedElement={setSelectedElement} moveActionToRow={moveActionToRow} />}
-            />
+                    }}
+                    style={{
+                        maxWidth: '100%',
+                        height: '150px',
+                        borderRadius: '7px',
+                    }}
+                    getScaleRender={(scale) => <CustomScale scale={scale} />}
+                    getActionRender={(action) => <ActionRenderer key={action.id} action={action} elements={elements} selectedElement={selectedElement} setSelectedElement={setSelectedElement} moveActionToRow={moveActionToRow} />}
+                />
+            </div>
 
             {
                 selectedElement && elementNotFound ? (
