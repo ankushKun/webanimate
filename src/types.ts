@@ -39,14 +39,30 @@ export type ElementComputedStyle = {
     opacity: string
 }
 
+export type AnimationType =
+    | 'none'
+    | 'fade-in' | 'fade-out'
+    | 'slide-in-left' | 'slide-out-left'
+    | 'slide-in-right' | 'slide-out-right'
+    | 'slide-in-up' | 'slide-out-up'
+    | 'slide-in-down' | 'slide-out-down'
+    | 'scale-in' | 'scale-out'
+
+export type ElementAnimation = {
+    type: AnimationType
+    duration: number // in seconds
+}
+
 export type ElementInfo = {
+    id?: string | null // DOM element's id attribute (if exists), or unique timeline tracking id (assigned when added to timeline)
     tagName: string
-    id: string | null
     className: string | null
     selector: string
     rect: ElementRect
     computedStyle: ElementComputedStyle
     innerText: string | null
+    inAnimation?: ElementAnimation
+    outAnimation?: ElementAnimation
 }
 
 // Response types for message handlers

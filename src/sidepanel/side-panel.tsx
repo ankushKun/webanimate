@@ -84,9 +84,16 @@ function SidePanel() {
                     const id = nanoid()
                     const elementInfo = message.payload as ElementInfo
                     elementInfo.id = elementInfo.id || id
+                    // Initialize default animation values if not present
+                    if (!elementInfo.inAnimation) {
+                        elementInfo.inAnimation = { type: 'none', duration: 0.3 }
+                    }
+                    if (!elementInfo.outAnimation) {
+                        elementInfo.outAnimation = { type: 'none', duration: 0.3 }
+                    }
                     // add the element to the timeline
                     setElements(prevElements => {
-                        prevElements[elementInfo.id] = elementInfo
+                        prevElements[elementInfo.id!] = elementInfo
                         return prevElements
                     })
                     setRows(prevRows => {
@@ -296,6 +303,9 @@ function SidePanel() {
                         element={selectedElement}
                         rows={rows}
                         setRows={setRows}
+                        elements={elements}
+                        setElements={setElements}
+                        setSelectedElement={setSelectedElement}
                         onClose={() => setSelectedElement(null)}
                     />
                 ) : null
@@ -354,9 +364,9 @@ const ActionRenderer = (props: {
         onMouseLeave={() => setHovered(false)}
     >
         <div className='truncate'>{element?.tagName}</div>
-        {(selfSelected || hovered) && <div className='flex flex-col items-center justify-center w-fit absolute right-3'>
-            <ArrowUp size={14} className='cursor-pointer hover:text-primary transition-colors' onClick={handleMoveUp} />
-            <ArrowDown size={14} className='cursor-pointer hover:text-primary transition-colors' onClick={handleMoveDown} />
+        {(hovered) && <div className='flex flex-col items-center justify-center w-fit absolute right-3'>
+            <ArrowUp size={14} className='cursor-pointer hover:text-primary transition-colors hover:scale-110 hover:bg-primary/10 rounded-sm' onClick={handleMoveUp} />
+            <ArrowDown size={14} className='cursor-pointer hover:text-primary transition-colors hover:scale-110 hover:bg-primary/10 rounded-sm' onClick={handleMoveDown} />
         </div>}
     </div>
 }
@@ -365,9 +375,12 @@ const ElementDetailsPanel = (props: {
     element: ElementInfo,
     rows: TimelineRow[],
     setRows: (rows: TimelineRow[]) => void,
+    elements: Record<string, ElementInfo>,
+    setElements: (elements: Record<string, ElementInfo> | ((prev: Record<string, ElementInfo>) => Record<string, ElementInfo>)) => void,
+    setSelectedElement: (element: ElementInfo | null) => void,
     onClose: () => void
 }) => {
-    const { element, rows, setRows, onClose } = props
+    const { element, rows, setRows, elements, setElements, setSelectedElement, onClose } = props
 
     // Find the action for this element (recalculate on every render to get fresh data)
     const findAction = (): { action: TimelineAction, rowIndex: number, actionIndex: number } | null => {
@@ -397,11 +410,32 @@ const ElementDetailsPanel = (props: {
     const { action, rowIndex, actionIndex } = actionData
     const duration = action.end - action.start
 
+    // Get the latest element data from state
+    const currentElement = element.id ? elements[element.id] || element : element
+
     const updateAction = (updates: Partial<TimelineAction>) => {
         const newRows = [...rows]
         const currentAction = newRows[rowIndex].actions[actionIndex]
         newRows[rowIndex].actions[actionIndex] = { ...currentAction, ...updates }
         setRows(newRows)
+    }
+
+    const updateElementAnimation = (animationType: 'inAnimation' | 'outAnimation', animation: { type: string, duration: number }) => {
+        if (!currentElement.id) return
+
+        setElements(prevElements => {
+            const updated = { ...prevElements }
+            updated[currentElement.id!] = {
+                ...updated[currentElement.id!],
+                [animationType]: {
+                    type: animation.type as any,
+                    duration: animation.duration
+                }
+            }
+            // Update selected element to reflect changes
+            setSelectedElement(updated[currentElement.id!])
+            return updated
+        })
     }
 
     const deleteAction = () => {
@@ -411,6 +445,15 @@ const ElementDetailsPanel = (props: {
         // Remove row if it has no actions
         if (newRows[rowIndex].actions.length === 0) {
             newRows.splice(rowIndex, 1)
+        }
+
+        // Remove element from elements state
+        if (currentElement.id) {
+            setElements(prevElements => {
+                const updated = { ...prevElements }
+                delete updated[currentElement.id!]
+                return updated
+            })
         }
 
         setRows(newRows)
@@ -490,8 +533,12 @@ const ElementDetailsPanel = (props: {
                         <label className='text-xs text-muted-foreground'>In Animation</label>
                         <div className='flex gap-2'>
                             <select
+                                value={currentElement.inAnimation?.type || 'none'}
+                                onChange={(e) => updateElementAnimation('inAnimation', {
+                                    type: e.target.value,
+                                    duration: currentElement.inAnimation?.duration || 0.3
+                                })}
                                 className='flex-1 px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
-                                defaultValue='none'
                             >
                                 <option value='none'>None</option>
                                 <option value='fade-in'>Fade In</option>
@@ -505,7 +552,11 @@ const ElementDetailsPanel = (props: {
                                 <input
                                     type='number'
                                     placeholder='Duration'
-                                    defaultValue='0.3'
+                                    value={currentElement.inAnimation?.duration || 0.3}
+                                    onChange={(e) => updateElementAnimation('inAnimation', {
+                                        type: currentElement.inAnimation?.type || 'none',
+                                        duration: parseFloat(e.target.value) || 0
+                                    })}
                                     step='0.1'
                                     min='0'
                                     className='w-full px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
@@ -519,8 +570,12 @@ const ElementDetailsPanel = (props: {
                         <label className='text-xs text-muted-foreground'>Out Animation</label>
                         <div className='flex gap-2'>
                             <select
+                                value={currentElement.outAnimation?.type || 'none'}
+                                onChange={(e) => updateElementAnimation('outAnimation', {
+                                    type: e.target.value,
+                                    duration: currentElement.outAnimation?.duration || 0.3
+                                })}
                                 className='flex-1 px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
-                                defaultValue='none'
                             >
                                 <option value='none'>None</option>
                                 <option value='fade-out'>Fade Out</option>
@@ -534,7 +589,11 @@ const ElementDetailsPanel = (props: {
                                 <input
                                     type='number'
                                     placeholder='Duration'
-                                    defaultValue='0.3'
+                                    value={currentElement.outAnimation?.duration || 0.3}
+                                    onChange={(e) => updateElementAnimation('outAnimation', {
+                                        type: currentElement.outAnimation?.type || 'none',
+                                        duration: parseFloat(e.target.value) || 0
+                                    })}
                                     step='0.1'
                                     min='0'
                                     className='w-full px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
