@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { SquareDashedMousePointer, X, Copy, Check, ArrowRight, Magnet, Trash2, ArrowUp, ArrowDown, Play, Pause } from 'lucide-react'
+import { SquareDashedMousePointer, X, Copy, Check, ArrowRight, Magnet, Trash2, ArrowUp, ArrowDown, Play, Pause, Video, Download } from 'lucide-react'
 import { cn, sendMessageToTab } from '../lib/utils'
 import { ElementInfo, MessageHandlerInput, MessageType, HighlightElementResponse } from '../types'
 import { useTab } from '../hooks/use-tab'
@@ -21,6 +21,12 @@ function SidePanel() {
     const [isPlaying, setIsPlaying] = useState(false)
     const [animationStates, setAnimationStates] = useState<Record<string, { inPlayed: boolean, outPlayed: boolean }>>({})
     const { tabId, tabName, tabActive } = useTab()
+    const [recordEnabled, setRecordEnabled] = useState(false)
+    const [isRecording, setIsRecording] = useState(false)
+    const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null)
+    const [recordedMimeType, setRecordedMimeType] = useState<string>('video/webm')
+    const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+    const recordedChunksRef = useRef<Blob[]>([])
 
     useEffect(() => {
         // if esc is pressec cancel inspection
@@ -244,6 +250,10 @@ function SidePanel() {
                 // Re-hide all elements with in animations when pausing
                 sendMessageToTab(tabId, { type: MessageType.RESET_HIDDEN_ELEMENTS })
             }
+            // Stop recording if active
+            if (isRecording) {
+                stopRecording()
+            }
         }
 
         // Listen to ended event to reset states
@@ -256,6 +266,10 @@ function SidePanel() {
             // Reset timeline cursor to start when playback ends
             if (timelineRef.current) {
                 timelineRef.current.setTime(0)
+            }
+            // Stop recording if active
+            if (isRecording) {
+                stopRecording()
             }
         }
 
@@ -278,7 +292,121 @@ function SidePanel() {
             listener.off('play', () => { })
             listener.off('ended', handleEnded)
         }
-    }, [tabId, rows, elements, animationStates])
+    }, [tabId, rows, elements, animationStates, isRecording])
+
+    const startRecording = async () => {
+        if (!tabId) return
+
+        try {
+            // Get the media stream for the tab using tabCapture
+            // Use simplest configuration to capture exact tab dimensions without black borders
+            chrome.tabCapture.capture(
+                {
+                    audio: false,
+                    video: true
+                },
+                (stream) => {
+                    if (!stream) {
+                        console.error('[WebAnimate] Failed to capture tab stream')
+                        setIsRecording(false)
+                        return
+                    }
+
+                    // Log the actual video track settings to debug dimensions
+                    const videoTrack = stream.getVideoTracks()[0]
+                    if (videoTrack) {
+                        const settings = videoTrack.getSettings()
+                        console.log('[WebAnimate] Video track settings:', {
+                            width: settings.width,
+                            height: settings.height,
+                            frameRate: settings.frameRate,
+                            aspectRatio: settings.aspectRatio
+                        })
+                    }
+
+                    // Initialize MediaRecorder with near-lossless quality settings
+                    recordedChunksRef.current = []
+
+                    // Try different codecs in order of preference
+                    // Using extremely high bitrate (100 Mbps) for minimal compression
+                    let options: MediaRecorderOptions
+                    let mimeType = 'video/webm'
+
+                    if (MediaRecorder.isTypeSupported('video/mp4')) {
+                        // Prefer MP4 if supported
+                        mimeType = 'video/mp4'
+                        options = {
+                            mimeType: 'video/mp4',
+                            videoBitsPerSecond: 100000000 // 100 Mbps - near-lossless quality
+                        }
+                    } else if (MediaRecorder.isTypeSupported('video/x-matroska;codecs=avc1')) {
+                        // Try Matroska with H.264
+                        mimeType = 'video/x-matroska;codecs=avc1'
+                        options = {
+                            mimeType: 'video/x-matroska;codecs=avc1',
+                            videoBitsPerSecond: 100000000
+                        }
+                    } else if (MediaRecorder.isTypeSupported('video/webm;codecs=vp9')) {
+                        // VP9 in WebM with near-lossless quality
+                        mimeType = 'video/webm'
+                        options = {
+                            mimeType: 'video/webm;codecs=vp9',
+                            videoBitsPerSecond: 100000000 // 100 Mbps - near-lossless quality
+                        }
+                    } else if (MediaRecorder.isTypeSupported('video/webm;codecs=h264')) {
+                        mimeType = 'video/webm'
+                        options = {
+                            mimeType: 'video/webm;codecs=h264',
+                            videoBitsPerSecond: 100000000
+                        }
+                    } else {
+                        mimeType = 'video/webm'
+                        options = {
+                            videoBitsPerSecond: 100000000
+                        }
+                    }
+
+                    console.log('[WebAnimate] Recording with format:', mimeType, 'at 100 Mbps')
+                    const mediaRecorder = new MediaRecorder(stream, options)
+
+                    // Store the mime type for download
+                    setRecordedMimeType(mimeType)
+
+                    mediaRecorder.ondataavailable = (event) => {
+                        if (event.data.size > 0) {
+                            recordedChunksRef.current.push(event.data)
+                        }
+                    }
+
+                    mediaRecorder.onstop = () => {
+                        // Create video blob and URL with the recorded mime type
+                        const blob = new Blob(recordedChunksRef.current, { type: mimeType })
+                        const url = URL.createObjectURL(blob)
+                        setRecordedVideoUrl(url)
+
+                        // Stop all tracks
+                        stream.getTracks().forEach(track => track.stop())
+                    }
+
+                    // Request data in smaller chunks for better quality
+                    mediaRecorder.start(100) // Collect data every 100ms
+                    mediaRecorderRef.current = mediaRecorder
+                    setIsRecording(true)
+                }
+            )
+        } catch (error) {
+            console.error('[WebAnimate] Error starting recording:', error)
+            setIsRecording(false)
+        }
+    }
+
+    const stopRecording = () => {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+            mediaRecorderRef.current.stop()
+            mediaRecorderRef.current = null
+            setIsRecording(false)
+        }
+    }
 
     const handlePlayPause = () => {
         if (!timelineRef.current || !tabId) return
@@ -317,6 +445,12 @@ function SidePanel() {
                 // Re-hide all elements with in animations when resetting
                 sendMessageToTab(tabId, { type: MessageType.RESET_HIDDEN_ELEMENTS })
             }
+
+            // Start recording if enabled
+            if (recordEnabled && !isRecording) {
+                startRecording()
+            }
+
             timeline.play({ autoEnd: true })
         }
     }
@@ -467,6 +601,27 @@ function SidePanel() {
                         </span>
                     </button>
                     <button
+                        onClick={() => setRecordEnabled(!recordEnabled)}
+                        disabled={!tabId || rows.every(row => row.actions.length === 0) || isPlaying}
+                        title={recordEnabled ? "Recording enabled (will record on play)" : "Enable recording"}
+                        className={cn(
+                            'group relative flex items-center justify-center w-9 h-9 rounded-lg',
+                            'transition-all duration-200 ease-out cursor-pointer',
+                            recordEnabled
+                                ? 'bg-red-500/20 text-red-500'
+                                : 'bg-transparent text-muted-foreground hover:text-foreground hover:bg-accent',
+                            (!tabId || rows.every(row => row.actions.length === 0) || isPlaying) && 'opacity-50 cursor-not-allowed'
+                        )}
+                    >
+                        <span className={cn(
+                            'transition-transform duration-150',
+                            recordEnabled ? 'scale-110' : 'group-hover:scale-105',
+                            isRecording && 'animate-pulse'
+                        )}>
+                            <Video size={18} strokeWidth={1.5} />
+                        </span>
+                    </button>
+                    <button
                         onClick={() => setSnapEnabled(!snapEnabled)}
                         title="Toggle Snapping"
                         className={cn(
@@ -521,6 +676,44 @@ function SidePanel() {
                     getActionRender={(action) => <ActionRenderer key={action.id} action={action} elements={elements} selectedElement={selectedElement} setSelectedElement={setSelectedElement} moveActionToRow={moveActionToRow} />}
                 />
             </div>
+
+            {/* Download button for recorded video */}
+            {recordedVideoUrl && (
+                <div className='mt-4 p-4 bg-card border border-border rounded-lg'>
+                    <div className='flex items-center justify-between gap-3'>
+                        <div className='text-sm font-medium text-foreground'>
+                            Recording complete!
+                        </div>
+                        <button
+                            onClick={() => {
+                                // Determine file extension from mime type
+                                let extension = 'webm'
+                                if (recordedMimeType.includes('mp4')) {
+                                    extension = 'mp4'
+                                } else if (recordedMimeType.includes('matroska')) {
+                                    extension = 'mkv'
+                                } else if (recordedMimeType.includes('webm')) {
+                                    extension = 'webm'
+                                }
+
+                                const a = document.createElement('a')
+                                a.href = recordedVideoUrl
+                                a.download = `webanimate-${new Date().getTime()}.${extension}`
+                                a.click()
+                            }}
+                            className={cn(
+                                'flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium',
+                                'text-primary-foreground transition-all duration-200',
+                                'hover:bg-primary/90 hover:shadow-[0_0_20px_rgba(147,255,100,0.3)]',
+                                'active:scale-95'
+                            )}
+                        >
+                            <Download size={16} strokeWidth={2} />
+                            Download Video
+                        </button>
+                    </div>
+                </div>
+            )}
 
             {
                 selectedElement && elementNotFound ? (
