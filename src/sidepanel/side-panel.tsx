@@ -1,9 +1,9 @@
-import { useState, useEffect } from 'react'
-import { SquareDashedMousePointer, X, Copy, Check, ArrowRight, Magnet, Trash2, ArrowUp, ArrowDown } from 'lucide-react'
+import { useState, useEffect, useRef } from 'react'
+import { SquareDashedMousePointer, X, Copy, Check, ArrowRight, Magnet, Trash2, ArrowUp, ArrowDown, Play, Pause } from 'lucide-react'
 import { cn, sendMessageToTab } from '../lib/utils'
 import { ElementInfo, MessageHandlerInput, MessageType, HighlightElementResponse } from '../types'
 import { useTab } from '../hooks/use-tab'
-import { Timeline, TimelineAction, TimelineRow } from "@xzdarcy/react-timeline-editor"
+import { Timeline, TimelineAction, TimelineRow, TimelineState } from "@xzdarcy/react-timeline-editor"
 import { nanoid } from "nanoid"
 
 function SidePanel() {
@@ -16,6 +16,9 @@ function SidePanel() {
     const [elements, setElements] = useState<Record<string, ElementInfo>>({})
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null)
     const [elementNotFound, setElementNotFound] = useState<{ selector: string, elementInfo: ElementInfo } | null>(null)
+    const timelineRef = useRef<TimelineState>(null)
+    const [isPlaying, setIsPlaying] = useState(false)
+    const [animationStates, setAnimationStates] = useState<Record<string, { inPlayed: boolean, outPlayed: boolean }>>({})
     const { tabId, tabName, tabActive } = useTab()
 
     useEffect(() => {
@@ -91,6 +94,8 @@ function SidePanel() {
                     if (!elementInfo.outAnimation) {
                         elementInfo.outAnimation = { type: 'none', duration: 0.3 }
                     }
+                    // Note: Don't hide elements immediately - only hide during playback
+                    // This allows users to see and interact with elements when editing
                     // add the element to the timeline
                     setElements(prevElements => {
                         prevElements[elementInfo.id!] = elementInfo
@@ -128,6 +133,148 @@ function SidePanel() {
         chrome.runtime.onMessage.addListener(handleMessage)
         return () => chrome.runtime.onMessage.removeListener(handleMessage)
     }, [tabId])
+
+    // Listen to Timeline time changes and trigger animations
+    useEffect(() => {
+        if (!timelineRef.current || !tabId) return
+
+        const timeline = timelineRef.current
+        const listener = timeline.listener
+
+        // Listen to time changes (setTimeByTick event)
+        const handleTimeChange = (args: { time: number; engine: any }) => {
+            const time = args.time
+            // Get all actions sorted by start time
+            const allActions = rows.flatMap(row =>
+                row.actions.map(action => ({
+                    ...action,
+                    elementId: action.id.replace('action-', ''),
+                    element: elements[action.id.replace('action-', '')]
+                }))
+            ).filter(item => item.element).sort((a, b) => a.start - b.start)
+
+            // Check all actions in order
+            allActions.forEach(({ start, end, id: actionId, element }) => {
+                const stateKey = actionId
+                const currentState = animationStates[stateKey] || { inPlayed: false, outPlayed: false }
+
+                // Trigger in animation at start time
+                if (time >= start && time < start + 0.15 && !currentState.inPlayed) {
+                    if (element.inAnimation && element.inAnimation.type !== 'none') {
+                        sendMessageToTab(tabId, {
+                            type: MessageType.PLAY_ANIMATION,
+                            payload: {
+                                selector: element.selector,
+                                animation: element.inAnimation,
+                                direction: 'in'
+                            }
+                        })
+                        setAnimationStates(prev => ({
+                            ...prev,
+                            [stateKey]: { inPlayed: true, outPlayed: false }
+                        }))
+                    }
+                }
+
+                // Trigger out animation at end time
+                if (time >= end && time < end + 0.15 && currentState.inPlayed && !currentState.outPlayed) {
+                    if (element.outAnimation && element.outAnimation.type !== 'none') {
+                        sendMessageToTab(tabId, {
+                            type: MessageType.PLAY_ANIMATION,
+                            payload: {
+                                selector: element.selector,
+                                animation: element.outAnimation,
+                                direction: 'out'
+                            }
+                        })
+                        setAnimationStates(prev => ({
+                            ...prev,
+                            [stateKey]: { inPlayed: true, outPlayed: true }
+                        }))
+                    }
+                }
+            })
+        }
+
+        // Listen to pause event to stop all animations
+        const handlePause = () => {
+            if (tabId) {
+                sendMessageToTab(tabId, { type: MessageType.STOP_ALL_ANIMATIONS })
+                // Re-hide all elements with in animations when pausing
+                sendMessageToTab(tabId, { type: MessageType.RESET_HIDDEN_ELEMENTS })
+            }
+        }
+
+        // Listen to ended event to reset states
+        const handleEnded = () => {
+            setAnimationStates({})
+            // Re-hide all elements with in animations when playback ends
+            if (tabId) {
+                sendMessageToTab(tabId, { type: MessageType.RESET_HIDDEN_ELEMENTS })
+            }
+        }
+
+        listener.on('setTimeByTick', handleTimeChange)
+        listener.on('paused', () => {
+            setIsPlaying(false)
+            handlePause()
+        })
+        listener.on('play', () => {
+            setIsPlaying(true)
+        })
+        listener.on('ended', () => {
+            setIsPlaying(false)
+            handleEnded()
+        })
+
+        return () => {
+            listener.off('setTimeByTick', handleTimeChange)
+            listener.off('paused', handlePause)
+            listener.off('play', () => { })
+            listener.off('ended', handleEnded)
+        }
+    }, [tabId, rows, elements, animationStates])
+
+    const handlePlayPause = () => {
+        if (!timelineRef.current || !tabId) return
+
+        const timeline = timelineRef.current
+
+        if (timeline.isPlaying) {
+            timeline.pause()
+        } else {
+            // Clear all highlights when starting playback
+            sendMessageToTab(tabId, { type: MessageType.CLEAR_HIGHLIGHT })
+            setSelectedElement(null)
+
+            // Hide all elements with in animations when starting playback
+            rows.forEach(row => {
+                row.actions.forEach(action => {
+                    const elementId = action.id.replace('action-', '')
+                    const element = elements[elementId]
+                    if (element && element.inAnimation && element.inAnimation.type !== 'none') {
+                        sendMessageToTab(tabId, {
+                            type: MessageType.HIDE_ELEMENT,
+                            payload: { selector: element.selector }
+                        })
+                    }
+                })
+            })
+
+            // Reset to start if at the end
+            const allActions = rows.flatMap(row => row.actions)
+            const maxEnd = allActions.length > 0 ? Math.max(...allActions.map(a => a.end)) : 0
+            const currentTime = timeline.getTime()
+
+            if (maxEnd > 0 && currentTime >= maxEnd) {
+                timeline.setTime(0)
+                setAnimationStates({})
+                // Re-hide all elements with in animations when resetting
+                sendMessageToTab(tabId, { type: MessageType.RESET_HIDDEN_ELEMENTS })
+            }
+            timeline.play({ autoEnd: true })
+        }
+    }
 
     const handleInspectToggle = () => {
         if (!tabId) return
@@ -251,6 +398,30 @@ function SidePanel() {
                 <div className='w-full' />
                 <div className='inline-flex items-center gap-1 bg-card/50 backdrop-blur-sm border border-border/50 p-1 mb-2 rounded-xl'>
                     <button
+                        onClick={handlePlayPause}
+                        disabled={!tabId || rows.every(row => row.actions.length === 0)}
+                        title={isPlaying ? "Pause" : "Play"}
+                        className={cn(
+                            'group relative flex items-center justify-center w-9 h-9 rounded-lg',
+                            'transition-all duration-200 ease-out cursor-pointer',
+                            isPlaying
+                                ? 'bg-primary text-primary-foreground shadow-[0_0_20px_rgba(147,255,100,0.3)]'
+                                : 'bg-transparent text-muted-foreground hover:text-foreground hover:bg-accent',
+                            (!tabId || rows.every(row => row.actions.length === 0)) && 'opacity-50 cursor-not-allowed'
+                        )}
+                    >
+                        <span className={cn(
+                            'transition-transform duration-150',
+                            isPlaying ? 'scale-110' : 'group-hover:scale-105'
+                        )}>
+                            {isPlaying ? (
+                                <Pause size={18} strokeWidth={1.5} />
+                            ) : (
+                                <Play size={18} strokeWidth={1.5} />
+                            )}
+                        </span>
+                    </button>
+                    <button
                         onClick={() => setSnapEnabled(!snapEnabled)}
                         title="Toggle Snapping"
                         className={cn(
@@ -272,6 +443,7 @@ function SidePanel() {
             </div>
 
             <Timeline
+                ref={timelineRef}
                 editorData={rows}
                 effects={{}}
                 onChange={(newRows) => setRows(newRows)}
@@ -279,6 +451,18 @@ function SidePanel() {
                 autoReRender
                 gridSnap={snapEnabled}
                 dragLine={snapEnabled}
+                onClickActionOnly={(e, { action }) => {
+                    // Only called when clicking (not dragging), so safe to select
+                    const elementId = action.id.replace('action-', '')
+                    const element = elements[elementId]
+                    if (element) {
+                        if (selectedElement?.id === element.id) {
+                            setSelectedElement(null)
+                        } else {
+                            setSelectedElement(element)
+                        }
+                    }
+                }}
                 style={{
                     maxWidth: '100%',
                     height: '150px',
@@ -337,15 +521,6 @@ const ActionRenderer = (props: {
     const element = elements[elementId]
     const selfSelected = element?.id === selectedElement?.id
 
-    const handleClick = () => {
-        if (!element) return
-        if (selfSelected) {
-            setSelectedElement(null)
-        } else {
-            setSelectedElement(element)
-        }
-    }
-
     const handleMoveUp = (e: React.MouseEvent) => {
         e.preventDefault()
         e.stopPropagation()
@@ -359,7 +534,6 @@ const ActionRenderer = (props: {
     }
 
     return <div className={cn('rounded-sm flex items-center justify-center gap-1 h-full select-none relative', selfSelected ? 'bg-primary/10' : '')}
-        onClick={handleClick}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
     >
@@ -468,7 +642,7 @@ const ElementDetailsPanel = (props: {
                     <div className='text-sm font-semibold text-foreground truncate max-w-full'>
                         <span className='text-primary truncate max-w-full'>{element.tagName}</span>
                         {element.id && <span className='text-blue-400 truncate max-w-full'>#{element.id}</span>}
-                        {element.className && <span className='text-yellow-400 truncate max-w-full'>.{element.className.split(' ')[0]}</span>}
+                        {element.className && typeof element.className === 'string' && <span className='text-yellow-400 truncate max-w-full'>.{element.className.split(' ')[0]}</span>}
                     </div>
                 </div>
                 <button
@@ -646,7 +820,7 @@ const ElementNotFoundBanner = (props: {
                     <div className='text-xs text-foreground'>
                         <span className='text-primary'>{element.tagName}</span>
                         {element.id && <span className='text-blue-400'>#{element.id}</span>}
-                        {element.className && <span className='text-yellow-400'>.{element.className.split(' ')[0]}</span>}
+                        {element.className && typeof element.className === 'string' && <span className='text-yellow-400'>.{element.className.split(' ')[0]}</span>}
                     </div>
                 </div>
 

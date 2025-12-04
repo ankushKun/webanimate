@@ -145,8 +145,17 @@ function getElementSelector(element: HTMLElement): string {
             break
         }
 
-        if (current.className && typeof current.className === 'string') {
-            const classes = current.className.trim().split(/\s+/).filter(c => c).slice(0, 2)
+        // Handle className - can be string or DOMTokenList
+        let classNameStr = ''
+        if (typeof current.className === 'string') {
+            classNameStr = current.className
+        } else if (current.className) {
+            // DOMTokenList or other - use getAttribute which always returns a string or null
+            classNameStr = current.getAttribute('class') || ''
+        }
+
+        if (classNameStr && classNameStr.trim()) {
+            const classes = classNameStr.trim().split(/\s+/).filter(c => c).slice(0, 2)
             if (classes.length) {
                 selector += '.' + classes.join('.')
             }
@@ -155,12 +164,16 @@ function getElementSelector(element: HTMLElement): string {
         // Add nth-child if needed for uniqueness
         const parent = current.parentElement
         if (parent) {
+            // Check if there are multiple children with the same tag
             const siblings = Array.from(parent.children).filter(
                 child => child.tagName === current!.tagName
             )
             if (siblings.length > 1) {
-                const index = siblings.indexOf(current) + 1
-                selector += `:nth-child(${index})`
+                // nth-child counts ALL children, not just same tag
+                // Find the actual position among all children
+                const allChildren = Array.from(parent.children)
+                const actualIndex = allChildren.indexOf(current) + 1
+                selector += `:nth-child(${actualIndex})`
             }
         }
 
@@ -176,10 +189,21 @@ function getElementInfo(element: HTMLElement) {
     const rect = element.getBoundingClientRect()
     const computedStyle = window.getComputedStyle(element)
 
+    // Handle className - it can be a string or DOMTokenList
+    let classNameValue: string | null = null
+    if (element.className) {
+        if (typeof element.className === 'string') {
+            classNameValue = element.className
+        } else {
+            // DOMTokenList or other object - convert to string
+            classNameValue = String(element.className) || null
+        }
+    }
+
     return {
         tagName: element.tagName.toLowerCase(),
         id: element.id || null,
-        className: element.className || null,
+        className: classNameValue,
         selector: getElementSelector(element),
         rect: {
             top: rect.top,
@@ -307,10 +331,26 @@ function highlightElementFromTimeline(elementInfo: any): { found: boolean, selec
     }
 
     // Find the element using the selector
-    const element = document.querySelector(elementInfo.selector) as HTMLElement
+    let element: HTMLElement | null = null
+
+    try {
+        element = document.querySelector(elementInfo.selector) as HTMLElement
+    } catch (error) {
+        console.error('[WebAnimate] Error querying selector:', elementInfo.selector, error)
+    }
 
     if (!element) {
-        console.warn('[WebAnimate] Element not found:', elementInfo.selector)
+        console.warn('[WebAnimate] Element not found with selector:', elementInfo.selector)
+        console.warn('[WebAnimate] Element info:', elementInfo)
+
+        // Try to verify selector is valid by testing it
+        try {
+            const testResult = document.querySelector(elementInfo.selector)
+            console.warn('[WebAnimate] Selector test result:', testResult)
+        } catch (selectorError) {
+            console.error('[WebAnimate] Invalid selector format:', selectorError)
+        }
+
         return { found: false, selector: elementInfo.selector }
     }
 

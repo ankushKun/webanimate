@@ -1,5 +1,6 @@
 import { Message, MessageHandlerInput, MessageType, HighlightElementResponse } from "../types"
 import { startInspection, stopInspection, isInspecting, highlightElementFromTimeline, clearTimelineHighlight } from "./selection"
+import { playAnimation, stopAllAnimations, hideElementForInAnimation, resetHiddenElements } from "./animations"
 
 console.log('[WebAnimate] Content script loaded')
 
@@ -50,6 +51,24 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             return true // Indicates we will send a response asynchronously
         case MessageType.CLEAR_HIGHLIGHT:
             clearTimelineHighlight()
+            break
+        case MessageType.PLAY_ANIMATION:
+            const { selector, animation, direction } = message.payload || {}
+            if (selector && animation) {
+                playAnimation(selector, animation, direction || 'in')
+            }
+            break
+        case MessageType.STOP_ALL_ANIMATIONS:
+            stopAllAnimations()
+            break
+        case MessageType.HIDE_ELEMENT:
+            const { selector: hideSelector } = message.payload || {}
+            if (hideSelector) {
+                hideElementForInAnimation(hideSelector)
+            }
+            break
+        case MessageType.RESET_HIDDEN_ELEMENTS:
+            resetHiddenElements()
             break
         default:
             console.warn('[WebAnimate] Unknown message type:', message.type)
