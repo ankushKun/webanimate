@@ -202,6 +202,10 @@
     }
 }
 
+button {
+    @apply cursor-pointer;
+}
+
 /* Default button style - only for buttons without custom classes */
 button:not([class*="bg-"]):not([class*="flex"]) {
     @apply bg-zinc-800 hover:bg-zinc-700 cursor-pointer active:bg-zinc-600 text-white/90 rounded-md p-1.5 px-3;
