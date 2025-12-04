@@ -1,0 +1,307 @@
+// Handles the selection of an element
+// Creates an overlay element and a tooltip element
+// Handles the mouse over and out events
+// Handles the click event
+// Handles the keyboard event
+
+import { MessageType } from "../types"
+
+let isInspecting = false
+let selectedElement: HTMLElement | null = null
+let hoveredElement: HTMLElement | null = null
+
+// Overlay elements
+let highlightOverlay: HTMLDivElement | null = null
+let infoTooltip: HTMLDivElement | null = null
+
+// Create the highlight overlay element
+function createOverlayElements() {
+    // Highlight overlay
+    highlightOverlay = document.createElement('div')
+    highlightOverlay.id = 'webanimate-highlight-overlay'
+    Object.assign(highlightOverlay.style, {
+        position: 'fixed',
+        pointerEvents: 'none',
+        zIndex: '2147483646',
+        border: '2px solid #93ff64',
+        backgroundColor: 'rgba(147, 255, 100, 0.1)',
+        borderRadius: '4px',
+        transition: 'all 0.05s ease-out',
+        boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.1), 0 0 20px rgba(147, 255, 100, 0.3)',
+        display: 'none',
+    })
+    document.body.appendChild(highlightOverlay)
+
+    // Info tooltip
+    infoTooltip = document.createElement('div')
+    infoTooltip.id = 'webanimate-info-tooltip'
+    Object.assign(infoTooltip.style, {
+        position: 'fixed',
+        pointerEvents: 'none',
+        zIndex: '2147483647',
+        backgroundColor: '#1a1a1a',
+        color: '#fff',
+        padding: '6px 10px',
+        borderRadius: '6px',
+        fontSize: '12px',
+        fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace',
+        boxShadow: '0 4px 12px rgba(0, 0, 0, 0.3)',
+        display: 'none',
+        maxWidth: '400px',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+    })
+    document.body.appendChild(infoTooltip)
+}
+
+// Remove overlay elements
+function removeOverlayElements() {
+    highlightOverlay?.remove()
+    infoTooltip?.remove()
+    highlightOverlay = null
+    infoTooltip = null
+}
+
+// Update highlight position based on element
+function updateHighlight(element: HTMLElement) {
+    if (!highlightOverlay || !infoTooltip) return
+
+    const rect = element.getBoundingClientRect()
+
+    // Update highlight overlay
+    Object.assign(highlightOverlay.style, {
+        display: 'block',
+        top: `${rect.top}px`,
+        left: `${rect.left}px`,
+        width: `${rect.width}px`,
+        height: `${rect.height}px`,
+    })
+
+    // Build element info string
+    const tagName = element.tagName.toLowerCase()
+    const id = element.id ? `#${element.id}` : ''
+    const classes = element.className && typeof element.className === 'string'
+        ? '.' + element.className.trim().split(/\s+/).join('.')
+        : ''
+    const dimensions = `${Math.round(rect.width)}×${Math.round(rect.height)}`
+
+    const selector = `${tagName}${id}${classes}`
+    infoTooltip.innerHTML = `
+        <span style="color: #93ff64; font-weight: 600;">${tagName}</span><span style="color: #64b5f6;">${id}</span><span style="color: #ffd54f;">${classes}</span>
+        <span style="color: #888; margin-left: 8px;">${dimensions}</span>
+    `
+
+    // Position tooltip above or below element
+    const tooltipHeight = 32
+    const gap = 8
+    let tooltipTop = rect.top - tooltipHeight - gap
+
+    // If tooltip would go off top of screen, position below element
+    if (tooltipTop < 8) {
+        tooltipTop = rect.bottom + gap
+    }
+
+    // Keep tooltip in horizontal bounds
+    let tooltipLeft = rect.left
+    const tooltipWidth = infoTooltip.offsetWidth || 200
+
+    if (tooltipLeft + tooltipWidth > window.innerWidth - 8) {
+        tooltipLeft = window.innerWidth - tooltipWidth - 8
+    }
+    if (tooltipLeft < 8) {
+        tooltipLeft = 8
+    }
+
+    Object.assign(infoTooltip.style, {
+        display: 'block',
+        top: `${tooltipTop}px`,
+        left: `${tooltipLeft}px`,
+    })
+}
+
+// Hide highlight
+function hideHighlight() {
+    if (highlightOverlay) highlightOverlay.style.display = 'none'
+    if (infoTooltip) infoTooltip.style.display = 'none'
+}
+
+// Get a unique CSS selector for an element
+function getElementSelector(element: HTMLElement): string {
+    if (element.id) {
+        return `#${element.id}`
+    }
+
+    const path: string[] = []
+    let current: HTMLElement | null = element
+
+    while (current && current !== document.body) {
+        let selector = current.tagName.toLowerCase()
+
+        if (current.id) {
+            selector = `#${current.id}`
+            path.unshift(selector)
+            break
+        }
+
+        if (current.className && typeof current.className === 'string') {
+            const classes = current.className.trim().split(/\s+/).filter(c => c).slice(0, 2)
+            if (classes.length) {
+                selector += '.' + classes.join('.')
+            }
+        }
+
+        // Add nth-child if needed for uniqueness
+        const parent = current.parentElement
+        if (parent) {
+            const siblings = Array.from(parent.children).filter(
+                child => child.tagName === current!.tagName
+            )
+            if (siblings.length > 1) {
+                const index = siblings.indexOf(current) + 1
+                selector += `:nth-child(${index})`
+            }
+        }
+
+        path.unshift(selector)
+        current = current.parentElement
+    }
+
+    return path.join(' > ')
+}
+
+// Get element info for sending to side panel
+function getElementInfo(element: HTMLElement) {
+    const rect = element.getBoundingClientRect()
+    const computedStyle = window.getComputedStyle(element)
+
+    return {
+        tagName: element.tagName.toLowerCase(),
+        id: element.id || null,
+        className: element.className || null,
+        selector: getElementSelector(element),
+        rect: {
+            top: rect.top,
+            left: rect.left,
+            width: rect.width,
+            height: rect.height,
+        },
+        computedStyle: {
+            backgroundColor: computedStyle.backgroundColor,
+            color: computedStyle.color,
+            fontSize: computedStyle.fontSize,
+            fontFamily: computedStyle.fontFamily,
+            padding: computedStyle.padding,
+            margin: computedStyle.margin,
+            border: computedStyle.border,
+            borderRadius: computedStyle.borderRadius,
+            transform: computedStyle.transform,
+            opacity: computedStyle.opacity,
+        },
+        innerText: element.innerText?.slice(0, 100) || null,
+    }
+}
+
+// Mouse event handlers
+function handleMouseOver(e: MouseEvent) {
+    if (!isInspecting) return
+
+    const target = e.target as HTMLElement
+    if (!target || target === highlightOverlay || target === infoTooltip) return
+    if (target.id?.startsWith('webanimate-')) return
+
+    hoveredElement = target
+    updateHighlight(target)
+}
+
+function handleMouseOut(e: MouseEvent) {
+    if (!isInspecting) return
+
+    const relatedTarget = e.relatedTarget as HTMLElement
+    if (relatedTarget?.id?.startsWith('webanimate-')) return
+
+    // Only hide if we're leaving to nothing or outside the document
+    if (!relatedTarget || !document.body.contains(relatedTarget)) {
+        hoveredElement = null
+        hideHighlight()
+    }
+}
+
+function handleClick(e: MouseEvent) {
+    if (!isInspecting) return
+
+    e.preventDefault()
+    e.stopPropagation()
+
+    const target = e.target as HTMLElement
+    if (!target || target.id?.startsWith('webanimate-')) return
+
+    selectedElement = target
+
+    // Send selected element info to side panel
+    const elementInfo = getElementInfo(target)
+    chrome.runtime.sendMessage({
+        message: {
+            type: MessageType.SELECT_ELEMENT,
+            payload: elementInfo,
+        }
+    })
+
+    console.log('Selected element:', elementInfo)
+}
+
+function handleKeyDown(e: KeyboardEvent) {
+    // Escape to cancel inspection
+    if (e.key === 'Escape' && isInspecting) {
+        stopInspection()
+        chrome.runtime.sendMessage({
+            message: {
+                type: MessageType.INSPECT_ELEMENT,
+                payload: { start: false, cancelled: true },
+            }
+        })
+    }
+}
+
+// Start inspection mode
+function startInspection() {
+    isInspecting = true
+    createOverlayElements()
+
+    document.addEventListener('mouseover', handleMouseOver, true)
+    document.addEventListener('mouseout', handleMouseOut, true)
+    document.addEventListener('click', handleClick, true)
+    document.addEventListener('keydown', handleKeyDown, true)
+
+    // Change cursor
+    document.body.style.cursor = 'crosshair'
+
+    console.log('Inspection started')
+}
+
+// Stop inspection mode
+function stopInspection() {
+    isInspecting = false
+    hoveredElement = null
+
+    document.removeEventListener('mouseover', handleMouseOver, true)
+    document.removeEventListener('mouseout', handleMouseOut, true)
+    document.removeEventListener('click', handleClick, true)
+    document.removeEventListener('keydown', handleKeyDown, true)
+
+    removeOverlayElements()
+
+    // Restore cursor
+    document.body.style.cursor = ''
+
+    console.log('Inspection stopped')
+}
+
+export {
+    startInspection,
+    stopInspection,
+
+    selectedElement,
+    hoveredElement,
+    isInspecting
+}
