@@ -7,6 +7,8 @@ export type Message = {
 export enum MessageType {
     INSPECT_ELEMENT = "INSPECT_ELEMENT",
     SELECT_ELEMENT = "SELECT_ELEMENT",
+    HIGHLIGHT_ELEMENT = "HIGHLIGHT_ELEMENT",
+    CLEAR_HIGHLIGHT = "CLEAR_HIGHLIGHT",
 }
 
 export type MessageTypes = typeof MessageType[keyof typeof MessageType]

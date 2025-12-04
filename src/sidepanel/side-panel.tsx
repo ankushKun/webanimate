@@ -1,13 +1,17 @@
 import { useState, useEffect } from 'react'
-import { SquareDashedMousePointer, X, Copy, Check, ArrowRight } from 'lucide-react'
+import { SquareDashedMousePointer, X, Copy, Check, ArrowRight, Magnet } from 'lucide-react'
 import { cn, sendMessageToTab } from '../lib/utils'
 import { ElementInfo, MessageHandlerInput, MessageType } from '../types'
 import { useTab } from '../hooks/use-tab'
+import { Timeline, TimelineAction, TimelineRow } from "@xzdarcy/react-timeline-editor"
+import { nanoid } from "nanoid"
 
 function SidePanel() {
     const [isInspecting, setIsInspecting] = useState(false)
+    const [snapEnabled, setSnapEnabled] = useState(false)
+    const [rows, setRows] = useState<TimelineRow[]>([])
+    const [elements, setElements] = useState<Record<string, ElementInfo>>({})
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null)
-    const [copiedSelector, setCopiedSelector] = useState(false)
     const { tabId, tabName, tabActive } = useTab()
 
     useEffect(() => {
@@ -22,6 +26,14 @@ function SidePanel() {
         return () => window.removeEventListener('keydown', handleKeyDown)
     }, [isInspecting, tabId])
 
+    useEffect(() => {
+        if (!selectedElement) {
+            sendMessageToTab(tabId!, { type: MessageType.CLEAR_HIGHLIGHT })
+            return
+        }
+        sendMessageToTab(tabId!, { type: MessageType.HIGHLIGHT_ELEMENT, payload: selectedElement })
+    }, [selectedElement, tabId])
+
     // Listen for element selection from content script
     useEffect(() => {
         function handleMessage({ message }: MessageHandlerInput) {
@@ -33,12 +45,51 @@ function SidePanel() {
                     }
                     break
                 case MessageType.SELECT_ELEMENT:
-                    setSelectedElement(message.payload as ElementInfo)
+                    // setSelectedElement(message.payload as ElementInfo)
                     setIsInspecting(false)
                     // Also tell content script to stop inspection
                     if (tabId) {
                         sendMessageToTab(tabId, { type: MessageType.INSPECT_ELEMENT, payload: { start: false } })
                     }
+                    const id = nanoid()
+                    const elementInfo = message.payload as ElementInfo
+                    elementInfo.id = elementInfo.id || id
+                    // add the element to the timeline
+                    setElements(prevElements => {
+                        prevElements[elementInfo.id] = elementInfo
+                        return prevElements
+                    })
+                    setRows(prevRows => {
+                        if (prevRows.length === 0) {
+                            // Create first row with the action
+                            return [{
+                                id: `row-${prevRows.length}`,
+                                actions: [
+                                    {
+                                        id: `action-${elementInfo.id}`,
+                                        start: 0,
+                                        end: 1,
+                                        effectId: 'some-effect',
+                                    }
+                                ]
+                            }]
+                        } else {
+                            // Add action to the last row
+                            const newRows = [...prevRows]
+                            const lastRow = newRows[newRows.length - 1]
+                            const lastAction = lastRow.actions[lastRow.actions.length - 1]
+                            const newStart = lastAction.end
+
+                            lastRow.actions.push({
+                                id: `action-${elementInfo.id}`,
+                                start: newStart + 0.01,
+                                end: newStart + 1,
+                                effectId: 'some-effect',
+                            })
+
+                            return newRows
+                        }
+                    })
                     break
             }
         }
@@ -53,16 +104,16 @@ function SidePanel() {
         sendMessageToTab(tabId!, { type: MessageType.INSPECT_ELEMENT, payload: { start: newState } })
     }
 
-    const handleClearSelection = () => {
-        setSelectedElement(null)
-    }
+    // const handleClearSelection = () => {
+    // setSelectedElement(null)
+    // }
 
-    const handleCopySelector = async () => {
-        if (!selectedElement?.selector) return
-        await navigator.clipboard.writeText(selectedElement.selector)
-        setCopiedSelector(true)
-        setTimeout(() => setCopiedSelector(false), 2000)
-    }
+    // const handleCopySelector = async () => {
+    //     if (!selectedElement?.selector) return
+    //     await navigator.clipboard.writeText(selectedElement.selector)
+    //     setCopiedSelector(true)
+    //     setTimeout(() => setCopiedSelector(false), 2000)
+    // }
 
     return (
 
@@ -93,100 +144,89 @@ function SidePanel() {
                 )
             }
             {/* Toolbar */}
-            <div className='inline-flex items-center bg-card/50 backdrop-blur-sm border border-border/50 p-1 rounded-xl'>
-                <button
-                    onClick={handleInspectToggle}
-                    title="Inspect Element"
-                    className={cn(
-                        'group relative flex items-center justify-center w-9 h-9 rounded-lg',
-                        'transition-all duration-200 ease-out cursor-pointer',
-                        isInspecting
-                            ? 'bg-primary text-primary-foreground shadow-[0_0_20px_rgba(147,255,100,0.3)]'
-                            : 'bg-transparent text-muted-foreground hover:text-foreground hover:bg-accent'
-                    )}
-                >
-                    <span className={cn(
-                        'transition-transform duration-150',
-                        isInspecting ? 'scale-110' : 'group-hover:scale-105'
-                    )}>
-                        <SquareDashedMousePointer size={18} strokeWidth={1.5} />
-                    </span>
-                </button>
+            <div className='flex items-center justify-between'>
+                <div className='inline-flex items-center bg-card/50 backdrop-blur-sm border border-border/50 p-1 mb-2 rounded-xl'>
+                    <button
+                        onClick={handleInspectToggle}
+                        title="Inspect Element"
+                        className={cn(
+                            'group relative flex items-center justify-center w-9 h-9 rounded-lg',
+                            'transition-all duration-200 ease-out cursor-pointer',
+                            isInspecting
+                                ? 'bg-primary text-primary-foreground shadow-[0_0_20px_rgba(147,255,100,0.3)]'
+                                : 'bg-transparent text-muted-foreground hover:text-foreground hover:bg-accent'
+                        )}
+                    >
+                        <span className={cn(
+                            'transition-transform duration-150',
+                            isInspecting ? 'scale-110' : 'group-hover:scale-105'
+                        )}>
+                            <SquareDashedMousePointer size={18} strokeWidth={1.5} />
+                        </span>
+                    </button>
+                </div>
+                <div className='w-full' />
+                <div className='inline-flex items-center bg-card/50 backdrop-blur-sm border border-border/50 p-1 mb-2 rounded-xl'>
+                    <button
+                        onClick={() => setSnapEnabled(!snapEnabled)}
+                        title="Toggle Snapping"
+                        className={cn(
+                            'group relative flex items-center justify-center w-9 h-9 rounded-lg',
+                            'transition-all duration-200 ease-out cursor-pointer',
+                            snapEnabled
+                                ? 'bg-primary/10'
+                                : 'bg-transparent text-muted-foreground hover:text-foreground hover:bg-accent'
+                        )}
+                    >
+                        <span className={cn(
+                            'transition-transform duration-150',
+                            snapEnabled ? 'scale-110' : 'group-hover:scale-105'
+                        )}>
+                            <Magnet size={18} strokeWidth={1.5} />
+                        </span>
+                    </button>
+                </div>
             </div>
 
-            {/* Inspecting indicator */}
-            {isInspecting && (
-                <div className='mt-3 flex items-center gap-2 text-sm text-muted-foreground animate-pulse'>
-                    <span className='inline-block w-2 h-2 bg-primary rounded-full'></span>
-                    Click an element on the page to select it
-                </div>
-            )}
+            <Timeline
+                editorData={rows}
+                effects={{}}
+                onChange={setRows}
+                autoScroll
+                autoReRender
+                gridSnap={snapEnabled}
+                style={{
+                    maxWidth: '100%',
+                    height: '150px',
+                    borderRadius: '7px',
+                }}
+                getScaleRender={(scale) => <CustomScale scale={scale} />}
+                getActionRender={(action) => <ActionRenderer key={action.id} action={action} elements={elements} selectedElement={selectedElement} setSelectedElement={setSelectedElement} />}
+            />
 
-            {/* Selected Element Info */}
-            {selectedElement && (
-                <div className='mt-4 bg-card border border-border rounded-xl overflow-hidden'>
-                    {/* Header */}
-                    <div className='flex items-center justify-between px-3 py-2 bg-accent/50 border-b border-border'>
-                        <div className='flex items-center gap-2'>
-                            <span className='text-primary font-semibold'>
-                                {selectedElement.tagName}
-                            </span>
-                            {selectedElement.id && (
-                                <span className='text-blue-400'>#{selectedElement.id}</span>
-                            )}
-                        </div>
-                        <button
-                            onClick={handleClearSelection}
-                            className='p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground transition-colors'
-                            title="Clear selection"
-                        >
-                            <X size={14} />
-                        </button>
-                    </div>
-
-                    {/* Content */}
-                    <div className='p-3 space-y-3'>
-                        {/* Selector */}
-                        <div>
-                            <label className='text-xs text-muted-foreground uppercase tracking-wider'>Selector</label>
-                            <div className='mt-1 flex items-center gap-2'>
-                                <code className='flex-1 text-xs bg-accent/50 px-2 py-1.5 rounded font-mono text-foreground truncate'>
-                                    {selectedElement.selector}
-                                </code>
-                                <button
-                                    onClick={handleCopySelector}
-                                    className='p-1.5 rounded hover:bg-accent text-muted-foreground hover:text-foreground transition-colors'
-                                    title="Copy selector"
-                                >
-                                    {copiedSelector ? <Check size={14} className='text-primary' /> : <Copy size={14} />}
-                                </button>
-                            </div>
-                        </div>
-
-                        {/* Text Content Preview */}
-                        {selectedElement.innerText && (
-                            <div>
-                                <label className='text-xs text-muted-foreground uppercase tracking-wider'>Text Content</label>
-                                <p className='mt-1 text-xs text-muted-foreground bg-accent/30 px-2 py-1.5 rounded line-clamp-2'>
-                                    {selectedElement.innerText}
-                                </p>
-                            </div>
-                        )}
-                    </div>
-                </div>
-            )}
-
-            {/* Empty state */}
-            {!selectedElement && !isInspecting && (
-                <div className='mt-8 text-center text-muted-foreground'>
-                    <SquareDashedMousePointer size={32} className='mx-auto mb-2 opacity-50' />
-                    <p className='text-sm'>Click the inspect button to select an element</p>
-                </div>
-            )}
-
+            {
+                selectedElement && JSON.stringify(selectedElement)
+            }
 
         </div>
     )
 }
 
 export default SidePanel
+
+const CustomScale = (props: { scale: number }) => {
+    const { scale } = props;
+    const min = parseInt(scale / 60 + '');
+    const second = (scale % 60 + '').padStart(2, '0');
+    return <span className='text-xs text-muted-foreground'> {`${min}:${second}`} </span>
+}
+
+const ActionRenderer = (props: { action: TimelineAction, elements: Record<string, ElementInfo>, selectedElement: ElementInfo | null, setSelectedElement: (element: ElementInfo | null) => void }) => {
+    const { action, elements, selectedElement, setSelectedElement } = props;
+    const elementId = action.id.replace('action-', '')
+    const element = elements[elementId]
+    return <div className={cn('rounded flex items-center justify-center h-full select-none', selectedElement?.id === elementId ? 'bg-primary/10' : '')}
+        onClick={() => { element?.id === selectedElement?.id ? setSelectedElement(null) : setSelectedElement(element) }}>
+        <div className='truncate'>{element?.tagName}</div>
+    </div>
+}

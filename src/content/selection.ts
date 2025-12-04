@@ -9,6 +9,7 @@ import { MessageType } from "../types"
 let isInspecting = false
 let selectedElement: HTMLElement | null = null
 let hoveredElement: HTMLElement | null = null
+let timelineHighlightedElement: HTMLElement | null = null
 
 // Overlay elements
 let highlightOverlay: HTMLDivElement | null = null
@@ -246,8 +247,6 @@ function handleClick(e: MouseEvent) {
             payload: elementInfo,
         }
     })
-
-    console.log('Selected element:', elementInfo)
 }
 
 function handleKeyDown(e: KeyboardEvent) {
@@ -275,8 +274,6 @@ function startInspection() {
 
     // Change cursor
     document.body.style.cursor = 'crosshair'
-
-    console.log('Inspection started')
 }
 
 // Stop inspection mode
@@ -293,13 +290,77 @@ function stopInspection() {
 
     // Restore cursor
     document.body.style.cursor = ''
+}
 
-    console.log('Inspection stopped')
+// Update highlight position on scroll/resize
+function updateTimelineHighlight() {
+    if (timelineHighlightedElement) {
+        updateHighlight(timelineHighlightedElement)
+    }
+}
+
+// Highlight element from timeline selection
+function highlightElementFromTimeline(elementInfo: any) {
+    // Clear any previous timeline highlight
+    if (timelineHighlightedElement) {
+        clearTimelineHighlight()
+    }
+
+    // Find the element using the selector
+    const element = document.querySelector(elementInfo.selector) as HTMLElement
+
+    if (!element) {
+        console.warn('[WebAnimate] Element not found:', elementInfo.selector)
+        return
+    }
+
+    // Check if element is in view
+    const rect = element.getBoundingClientRect()
+    const isInView = (
+        rect.top >= 0 &&
+        rect.left >= 0 &&
+        rect.bottom <= window.innerHeight &&
+        rect.right <= window.innerWidth
+    )
+
+    // Smooth scroll into view if not visible
+    if (!isInView) {
+        element.scrollIntoView({
+            behavior: 'smooth',
+            block: 'center',
+            inline: 'center'
+        })
+    }
+
+    // Create overlay elements if they don't exist
+    if (!highlightOverlay || !infoTooltip) {
+        createOverlayElements()
+    }
+
+    // Store the highlighted element
+    timelineHighlightedElement = element
+
+    // Add scroll and resize listeners to update position
+    window.addEventListener('scroll', updateTimelineHighlight, true)
+    window.addEventListener('resize', updateTimelineHighlight)
+
+    // Show the highlight overlay
+    updateHighlight(element)
+}
+
+// Clear timeline highlight
+function clearTimelineHighlight() {
+    timelineHighlightedElement = null
+    window.removeEventListener('scroll', updateTimelineHighlight, true)
+    window.removeEventListener('resize', updateTimelineHighlight)
+    hideHighlight()
 }
 
 export {
     startInspection,
     stopInspection,
+    highlightElementFromTimeline,
+    clearTimelineHighlight,
 
     selectedElement,
     hoveredElement,
