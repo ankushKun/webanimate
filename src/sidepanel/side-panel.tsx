@@ -52,6 +52,7 @@ function SidePanel() {
     const [isPlaying, setIsPlaying] = useState(false)
     const [recordEnabled, setRecordEnabled] = useState(false)
     const [reselectingActionId, setReselectingActionId] = useState<string | null>(null)
+    const [displayTime, setDisplayTime] = useState(0)
 
     // Element state
     const [elements, setElements] = useState<Record<string, ElementInfo>>({})
@@ -236,7 +237,7 @@ function SidePanel() {
             setReselectingActionId(null)
             setSelectedElement(elementInfo)
         } else {
-            // Adding a new element
+            // Adding a new element at cursor position
             const id = nanoid()
             elementInfo.id = elementInfo.id || id
 
@@ -252,14 +253,32 @@ function SidePanel() {
                     newRows.push({ id: `row-0`, actions: [] })
                 }
 
-                const lastRow = newRows[newRows.length - 1]
-                const lastAction = lastRow.actions[lastRow.actions.length - 1]
-                const newStart = lastAction ? lastAction.end + ACTION_GAP : 0
+                // Get cursor position from timeline
+                const cursorTime = timelineRef.current?.getTime() || 0
+                const newStart = cursorTime
+                const newEnd = newStart + DEFAULT_ACTION_DURATION
 
-                lastRow.actions.push({
+                // Helper to check if new action overlaps with existing actions in a row
+                const hasOverlap = (row: typeof newRows[0]) => {
+                    return row.actions.some(action =>
+                        // Check if ranges overlap: !(end1 <= start2 || start1 >= end2)
+                        !(newEnd <= action.start || newStart >= action.end)
+                    )
+                }
+
+                // Find a row without overlap
+                let targetRowIndex = newRows.findIndex(row => !hasOverlap(row))
+
+                if (targetRowIndex === -1) {
+                    // No row without overlap found, create a new row
+                    newRows.push({ id: `row-${nanoid()}`, actions: [] })
+                    targetRowIndex = newRows.length - 1
+                }
+
+                newRows[targetRowIndex].actions.push({
                     id: `action-${elementInfo.id}`,
                     start: newStart,
-                    end: newStart + DEFAULT_ACTION_DURATION,
+                    end: newEnd,
                     effectId: 'some-effect',
                 })
 
@@ -296,6 +315,7 @@ function SidePanel() {
 
         const handleTimeChange = (args: { time: number }) => {
             const time = args.time
+            setDisplayTime(time)
 
             if (timeline.isPlaying) {
                 scrollToKeepCursorVisible(time)
@@ -384,7 +404,13 @@ function SidePanel() {
             timelineRef.current?.setTime(0)
         }
 
+        // Handle manual cursor drag/click
+        const handleAfterSetTime = (args: { time: number }) => {
+            setDisplayTime(args.time)
+        }
+
         listener.on('setTimeByTick', handleTimeChange)
+        listener.on('afterSetTime', handleAfterSetTime)
         listener.on('paused', () => {
             setIsPlaying(false)
             handlePause()
@@ -392,11 +418,13 @@ function SidePanel() {
         listener.on('play', () => setIsPlaying(true))
         listener.on('ended', () => {
             setIsPlaying(false)
+            setDisplayTime(0)
             handleEnded()
         })
 
         return () => {
             listener.off('setTimeByTick', handleTimeChange)
+            listener.off('afterSetTime', handleAfterSetTime)
             listener.off('paused', handlePause)
             listener.off('play', () => { })
             listener.off('ended', handleEnded)
@@ -538,12 +566,22 @@ function SidePanel() {
     // ========================================================================
 
     const hasActions = rows.some(row => row.actions.length > 0)
+    const allActions = rows.flatMap(row => row.actions)
+    const maxEnd = allActions.length > 0 ? Math.max(...allActions.map(a => a.end)) : 0
+
+    // Format time display
+    const formatTime = (seconds: number) => {
+        const mins = Math.floor(seconds / 60)
+        const secs = Math.floor(seconds % 60)
+        const frames = Math.floor((seconds % 1) * 60) // 60fps
+        return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}:${String(frames).padStart(2, '0')}`
+    }
 
     return (
-        <div className='p-3 min-h-screen bg-background text-foreground'>
+        <div className='h-screen flex flex-col bg-zinc-900 text-foreground overflow-hidden'>
             {/* Tab inactive overlay */}
             {!tabActive && (
-                <div className='absolute inset-0 z-50 -m-3 flex items-center justify-center bg-background/80 backdrop-blur-sm'>
+                <div className='absolute inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm'>
                     <div className='max-w-[90%] w-full rounded-xl border border-border bg-card p-6 shadow-lg'>
                         <div className='flex flex-col items-center gap-4 text-center'>
                             <div className='text-sm text-muted-foreground'>
@@ -568,156 +606,207 @@ function SidePanel() {
                 </div>
             )}
 
-            {/* Toolbar */}
-            <div className='flex items-center justify-between mb-4'>
-                <div className='glass p-1.5 rounded-2xl flex items-center gap-1'>
-                    <IconButton
-                        onClick={handleInspectToggle}
-                        icon={SquareDashedMousePointer}
-                        active={isInspecting}
-                        tooltip="Inspect Element"
-                    />
-                </div>
-
-                <div className='glass p-1.5 rounded-2xl flex items-center gap-2'>
-                    <IconButton
-                        onClick={handlePlayPause}
-                        disabled={!tabId || !hasActions}
-                        icon={isPlaying ? Pause : Play}
-                        active={isPlaying}
-                        tooltip={isPlaying ? "Pause" : "Play"}
-                    />
-
-                    <div className="w-px h-6 bg-border/50 mx-1" />
-
-                    <IconButton
-                        onClick={() => setRecordEnabled(!recordEnabled)}
-                        disabled={!tabId || !hasActions || isPlaying}
-                        icon={Video}
-                        active={recordEnabled}
-                        variant={recordEnabled ? 'danger' : 'default'}
-                        className={cn(isRecording && 'animate-pulse')}
-                        tooltip={recordEnabled ? "Recording enabled" : "Enable recording"}
-                    />
-
-                    <IconButton
-                        onClick={() => setSnapEnabled(!snapEnabled)}
-                        icon={Magnet}
-                        active={snapEnabled}
-                        tooltip="Toggle Snapping"
-                    />
-                </div>
-            </div>
-
-            {/* Timeline */}
-            <div
-                ref={timelineContainerRef}
-                className="glass rounded-xl w-full overflow-hidden border border-white/5 shadow-inner bg-black/20"
-                onClick={() => setSelectedElement(null)}
-            >
-                <Timeline
-                    ref={timelineRef}
-                    editorData={rows}
-                    effects={{}}
-                    onChange={setRows}
-                    autoScroll
-                    autoReRender
-                    gridSnap={snapEnabled}
-                    dragLine={snapEnabled}
-                    onClickActionOnly={(e, { action }) => {
-                        e?.stopPropagation?.()
-                        const elementId = action.id.replace('action-', '')
-                        const element = elements[elementId]
-                        if (element) {
-                            setSelectedElement(selectedElement?.id === element.id ? null : element)
-                        }
-                    }}
-                    onClickRow={() => setSelectedElement(null)}
-                    style={{
-                        maxWidth: '100%',
-                        minWidth: '100%',
-                        height: '150px',
-                        borderRadius: '7px',
-                    }}
-                    getScaleRender={(scale) => <CustomScale scale={scale} />}
-                    getActionRender={(action) => (
-                        <ActionRenderer
-                            key={action.id}
-                            action={action}
-                            elements={elements}
-                            selectedElement={selectedElement}
-                            setSelectedElement={setSelectedElement}
-                            moveActionToRow={moveActionToRow}
-                        />
+            {/* ============================================================ */}
+            {/* TOP SECTION: Video Preview */}
+            {/* ============================================================ */}
+            <div className='p-3 pb-0'>
+                <div className='video-preview-container rounded-xl overflow-hidden bg-black/40 border border-white/5 relative'>
+                    {recordedVideoUrl ? (
+                        <>
+                            {/* Video Preview Header */}
+                            <div className='absolute top-0 left-0 right-0 z-10 flex items-center justify-between p-2 bg-gradient-to-b from-black/60 to-transparent'>
+                                <div className='flex items-center gap-2'>
+                                    <div className='w-2 h-2 rounded-full bg-green-500 animate-pulse' />
+                                    <span className='text-xs font-medium text-white/80'>Recording Ready</span>
+                                </div>
+                                <IconButton
+                                    onClick={clearRecording}
+                                    icon={X}
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-6 w-6 text-white/70 hover:text-white hover:bg-white/10"
+                                    tooltip="Dismiss"
+                                />
+                            </div>
+                            {/* Video Player */}
+                            <video
+                                src={recordedVideoUrl}
+                                controls
+                                className='w-full aspect-video object-contain bg-black'
+                                playsInline
+                            />
+                            {/* Download Button */}
+                            <div className='p-2 bg-black/30'>
+                                <button
+                                    onClick={handleDownload}
+                                    className={cn(
+                                        'w-full flex items-center justify-center gap-2 rounded-lg bg-primary/90 px-3 py-2 text-sm font-medium',
+                                        'text-primary-foreground transition-all duration-200',
+                                        'hover:bg-primary hover:shadow-[0_0_15px_rgba(147,255,100,0.2)]',
+                                        'active:scale-[0.98]'
+                                    )}
+                                >
+                                    <Download size={14} strokeWidth={2} />
+                                    Download
+                                </button>
+                            </div>
+                        </>
+                    ) : (
+                        <></>
                     )}
-                />
+                </div>
             </div>
 
-            {/* Video preview */}
-            {recordedVideoUrl && (
-                <div className='mt-4 p-4 bg-card border border-border rounded-xl space-y-3 animate-in'>
-                    <div className='flex items-center justify-between'>
-                        <div className='flex items-center gap-2'>
-                            <div className='w-2 h-2 rounded-full bg-green-500 animate-pulse' />
-                            <span className='text-sm font-medium text-foreground'>Recording Complete</span>
+            {/* ============================================================ */}
+            {/* MIDDLE SECTION: Element Details & Prompts (Scrollable) */}
+            {/* ============================================================ */}
+            <div className='flex-1 p-3 space-y-3 hide-scrollbar'>
+                {/* Element Details Panel */}
+                {selectedElement && elementNotFound ? (
+                    <ElementNotFoundBanner
+                        selector={elementNotFound.selector}
+                        element={elementNotFound.elementInfo}
+                        onClose={() => {
+                            setSelectedElement(null)
+                            setElementNotFound(null)
+                        }}
+                    />
+                ) : selectedElement ? (
+                    <div className='animate-in'>
+                        <ElementDetailsPanel
+                            element={selectedElement}
+                            rows={rows}
+                            setRows={setRows}
+                            elements={elements}
+                            setElements={setElements}
+                            setSelectedElement={setSelectedElement}
+                            onClose={() => setSelectedElement(null)}
+                            tabId={tabId}
+                            onReselect={handleReselect}
+                        />
+                    </div>
+                ) : (
+                    /* Empty State - Prompt to select element */
+                    <div className='flex flex-col items-center justify-center py-8 px-4'>
+                        <div className='w-12 h-12 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center mb-3'>
+                            <SquareDashedMousePointer size={22} className='text-white/30' />
                         </div>
+                        <p className='text-sm text-white/40 text-center'>
+                            {hasActions ? 'Click an action on the timeline to edit' : 'Use the inspect button to select elements'}
+                        </p>
+                    </div>
+                )}
+            </div>
+
+            {/* ============================================================ */}
+            {/* BOTTOM SECTION: Timeline (Fixed) */}
+            {/* ============================================================ */}
+            <div className='flex-shrink-0 border-t border-white/10 bg-[#141418]'>
+                {/* Transport Bar */}
+                <div className='flex items-center justify-between px-3 py-2 border-b border-white/5'>
+                    {/* Left: Tools */}
+                    <div className='flex items-center gap-1'>
                         <IconButton
-                            onClick={clearRecording}
-                            icon={X}
-                            size="sm"
-                            variant="ghost"
-                            className="h-6 w-6"
-                            tooltip="Dismiss"
+                            onClick={handleInspectToggle}
+                            icon={SquareDashedMousePointer}
+                            active={isInspecting}
+                            tooltip="Inspect Element"
+                            className='h-8 w-8'
+                        />
+                        <IconButton
+                            onClick={() => setSnapEnabled(!snapEnabled)}
+                            icon={Magnet}
+                            active={snapEnabled}
+                            tooltip="Toggle Snapping"
+                            className='h-8 w-8'
                         />
                     </div>
 
-                    <div className='rounded-lg overflow-hidden border border-border/50 bg-black'>
-                        <video
-                            src={recordedVideoUrl}
-                            controls
-                            className='w-full max-h-[200px] object-contain'
-                            playsInline
-                        />
+                    {/* Center: Playback Controls & Time */}
+                    <div className='flex items-center gap-3'>
+                        {/* Play/Pause Button */}
+                        <button
+                            onClick={handlePlayPause}
+                            disabled={!tabId || !hasActions}
+                            className={cn(
+                                'w-9 h-9 rounded-full flex items-center justify-center transition-all duration-200',
+                                'bg-white/10 hover:bg-white/15 border border-white/10',
+                                isPlaying && 'bg-primary/20 border-primary/30',
+                                (!tabId || !hasActions) && 'opacity-40 cursor-not-allowed'
+                            )}
+                        >
+                            {isPlaying ? (
+                                <Pause size={16} className='text-white' />
+                            ) : (
+                                <Play size={16} className='text-white ml-0.5' />
+                            )}
+                        </button>
+
+                        {/* Time Display */}
+                        <div className='flex items-center gap-1 text-xs font-mono bg-black/30 px-2 py-1 rounded-md border border-white/5'>
+                            <span className='text-white/70'>{formatTime(displayTime)}</span>
+                            <span className='text-white/30'>/</span>
+                            <span className='text-white/40'>{formatTime(maxEnd)}</span>
+                        </div>
                     </div>
 
-                    <button
-                        onClick={handleDownload}
-                        className={cn(
-                            'w-full flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium',
-                            'text-primary-foreground transition-all duration-200',
-                            'hover:bg-primary/90 hover:shadow-[0_0_20px_rgba(147,255,100,0.3)]',
-                            'active:scale-[0.98]'
-                        )}
-                    >
-                        <Download size={16} strokeWidth={2} />
-                        Download Video
-                    </button>
+                    {/* Right: Recording Controls */}
+                    <div className='flex items-center gap-1'>
+                        <IconButton
+                            onClick={() => setRecordEnabled(!recordEnabled)}
+                            disabled={!tabId || !hasActions || isPlaying}
+                            icon={Video}
+                            active={recordEnabled}
+                            variant={recordEnabled ? 'danger' : 'default'}
+                            className={cn('h-8 w-8', isRecording && 'animate-pulse')}
+                            tooltip={recordEnabled ? "Recording enabled" : "Enable recording"}
+                        />
+                    </div>
                 </div>
-            )}
 
-            {/* Element details panel */}
-            {selectedElement && elementNotFound ? (
-                <ElementNotFoundBanner
-                    selector={elementNotFound.selector}
-                    element={elementNotFound.elementInfo}
-                    onClose={() => {
-                        setSelectedElement(null)
-                        setElementNotFound(null)
-                    }}
-                />
-            ) : selectedElement ? (
-                <ElementDetailsPanel
-                    element={selectedElement}
-                    rows={rows}
-                    setRows={setRows}
-                    elements={elements}
-                    setElements={setElements}
-                    setSelectedElement={setSelectedElement}
-                    onClose={() => setSelectedElement(null)}
-                    tabId={tabId}
-                    onReselect={handleReselect}
-                />
-            ) : null}
+                {/* Timeline Container */}
+                <div
+                    ref={timelineContainerRef}
+                    className="timeline-wrapper w-full overflow-hidden bg-[#0f0f12]"
+                    onClick={() => setSelectedElement(null)}
+                >
+                    <Timeline
+                        ref={timelineRef}
+                        editorData={rows}
+                        effects={{}}
+                        onChange={setRows}
+                        autoScroll
+                        autoReRender
+                        gridSnap={snapEnabled}
+                        dragLine={snapEnabled}
+                        onClickActionOnly={(e, { action }) => {
+                            e?.stopPropagation?.()
+                            const elementId = action.id.replace('action-', '')
+                            const element = elements[elementId]
+                            if (element) {
+                                setSelectedElement(selectedElement?.id === element.id ? null : element)
+                            }
+                        }}
+                        onClickRow={() => setSelectedElement(null)}
+                        style={{
+                            maxWidth: '100%',
+                            minWidth: '100%',
+                            height: '180px',
+                        }}
+                        getScaleRender={(scale) => <CustomScale scale={scale} />}
+                        getActionRender={(action) => (
+                            <ActionRenderer
+                                key={action.id}
+                                action={action}
+                                elements={elements}
+                                selectedElement={selectedElement}
+                                setSelectedElement={setSelectedElement}
+                                moveActionToRow={moveActionToRow}
+                            />
+                        )}
+                    />
+                </div>
+            </div>
         </div>
     )
 }

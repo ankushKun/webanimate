@@ -12,7 +12,7 @@ export const ElementNotFoundBanner = (props: ElementNotFoundBannerProps) => {
     const { selector, element, onClose } = props
 
     return (
-        <Card className='mt-4 bg-red-500/5 border-red-500/20 space-y-3'>
+        <Card className='bg-red-500/5 border-red-500/20 space-y-3'>
             {/* Header */}
             <div className='flex items-center justify-between'>
                 <div className='flex items-center gap-2'>

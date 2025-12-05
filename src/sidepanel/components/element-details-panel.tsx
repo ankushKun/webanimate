@@ -97,7 +97,7 @@ export const ElementDetailsPanel = (props: ElementDetailsPanelProps) => {
     }
 
     return (
-        <Card className='mt-4 space-y-4'>
+        <Card className='space-y-4'>
             {/* Header with Toolbar */}
             <div className='flex items-center justify-between truncate max-w-full pb-2 border-b border-border/30'>
                 <div className='flex items-center gap-2 truncate max-w-full'>
