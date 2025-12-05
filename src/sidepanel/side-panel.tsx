@@ -40,6 +40,23 @@ function SidePanel() {
         return () => window.removeEventListener('keydown', handleKeyDown)
     }, [isInspecting, tabId])
 
+    // Clear highlights when sidebar is closed
+    useEffect(() => {
+        const handleVisibilityChange = () => {
+            if (document.hidden && tabId) {
+                // Sidebar is now hidden, clear all highlights
+                sendMessageToTab(tabId, { type: MessageType.CLEAR_HIGHLIGHT })
+                setSelectedElement(null)
+            }
+        }
+        
+        document.addEventListener('visibilitychange', handleVisibilityChange)
+        
+        return () => {
+            document.removeEventListener('visibilitychange', handleVisibilityChange)
+        }
+    }, [tabId])
+
     useEffect(() => {
         if (!tabId) return // Guard against undefined tabId
 
