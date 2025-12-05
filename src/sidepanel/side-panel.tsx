@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef } from 'react'
-import { SquareDashedMousePointer, X, Copy, Check, ArrowRight, Magnet, Trash2, ArrowUp, ArrowDown, Play, Pause, Video, Download } from 'lucide-react'
+import { SquareDashedMousePointer, X, Copy, Check, ArrowRight, Magnet, Trash2, ArrowUp, ArrowDown, Play, Pause, Video, Download, Clock, Timer, Layers, Sparkles } from 'lucide-react'
 import { cn, sendMessageToTab } from '../lib/utils'
 import { ElementInfo, MessageHandlerInput, MessageType, HighlightElementResponse } from '../types'
 import { useTab } from '../hooks/use-tab'
 import { Timeline, TimelineAction, TimelineRow, TimelineState } from "@xzdarcy/react-timeline-editor"
 import { nanoid } from "nanoid"
+import { IconButton, Card, Label, InputGroup, NumberInput, Select } from './components'
 
 function SidePanel() {
     const [isInspecting, setIsInspecting] = useState(false)
@@ -49,9 +50,9 @@ function SidePanel() {
                 setSelectedElement(null)
             }
         }
-        
+
         document.addEventListener('visibilitychange', handleVisibilityChange)
-        
+
         return () => {
             document.removeEventListener('visibilitychange', handleVisibilityChange)
         }
@@ -541,10 +542,10 @@ function SidePanel() {
 
     return (
 
-        <div className='p-3 min-h-screen'>
+        <div className='p-3 min-h-screen bg-background text-foreground'>
             {
                 !tabActive && (
-                    <div className='absolute inset-0 z-20 -m-3 flex items-center justify-center bg-background/80 backdrop-blur-sm'>
+                    <div className='absolute inset-0 z-50 -m-3 flex items-center justify-center bg-background/80 backdrop-blur-sm'>
                         <div className='max-w-[90%] w-full rounded-xl border border-border bg-card p-6 shadow-lg'>
                             <div className='flex flex-col items-center gap-4 text-center'>
                                 <div className='text-sm text-muted-foreground'>
@@ -570,96 +571,47 @@ function SidePanel() {
                 )
             }
             {/* Toolbar */}
-            <div className='flex items-center justify-between'>
-                <div className='inline-flex items-center bg-card/50 backdrop-blur-sm border border-border/50 p-1 mb-2 rounded-xl'>
-                    <button
+            <div className='flex items-center justify-between mb-4'>
+                <div className='glass p-1.5 rounded-2xl flex items-center gap-1'>
+                    <IconButton
                         onClick={handleInspectToggle}
-                        title="Inspect Element"
-                        className={cn(
-                            'group relative flex items-center justify-center w-9 h-9 rounded-lg',
-                            'transition-all duration-200 ease-out cursor-pointer',
-                            isInspecting
-                                ? 'bg-primary text-primary-foreground shadow-[0_0_20px_rgba(147,255,100,0.3)]'
-                                : 'bg-transparent text-muted-foreground hover:text-foreground hover:bg-accent'
-                        )}
-                    >
-                        <span className={cn(
-                            'transition-transform duration-150',
-                            isInspecting ? 'scale-110' : 'group-hover:scale-105'
-                        )}>
-                            <SquareDashedMousePointer size={18} strokeWidth={1.5} />
-                        </span>
-                    </button>
+                        icon={SquareDashedMousePointer}
+                        active={isInspecting}
+                        tooltip="Inspect Element"
+                    />
                 </div>
-                <div className='w-full' />
-                <div className='inline-flex items-center gap-1 bg-card/50 backdrop-blur-sm border border-border/50 p-1 mb-2 rounded-xl'>
-                    <button
+
+                <div className='glass p-1.5 rounded-2xl flex items-center gap-2'>
+                    <IconButton
                         onClick={handlePlayPause}
                         disabled={!tabId || rows.every(row => row.actions.length === 0)}
-                        title={isPlaying ? "Pause" : "Play"}
-                        className={cn(
-                            'group relative flex items-center justify-center w-9 h-9 rounded-lg',
-                            'transition-all duration-200 ease-out cursor-pointer',
-                            isPlaying
-                                ? 'bg-primary text-primary-foreground shadow-[0_0_20px_rgba(147,255,100,0.3)]'
-                                : 'bg-transparent text-muted-foreground hover:text-foreground hover:bg-accent',
-                            (!tabId || rows.every(row => row.actions.length === 0)) && 'opacity-50 cursor-not-allowed'
-                        )}
-                    >
-                        <span className={cn(
-                            'transition-transform duration-150',
-                            isPlaying ? 'scale-110' : 'group-hover:scale-105'
-                        )}>
-                            {isPlaying ? (
-                                <Pause size={18} strokeWidth={1.5} />
-                            ) : (
-                                <Play size={18} strokeWidth={1.5} />
-                            )}
-                        </span>
-                    </button>
-                    <button
+                        icon={isPlaying ? Pause : Play}
+                        active={isPlaying}
+                        tooltip={isPlaying ? "Pause" : "Play"}
+                    />
+
+                    <div className="w-px h-6 bg-border/50 mx-1" />
+
+                    <IconButton
                         onClick={() => setRecordEnabled(!recordEnabled)}
                         disabled={!tabId || rows.every(row => row.actions.length === 0) || isPlaying}
-                        title={recordEnabled ? "Recording enabled (will record on play)" : "Enable recording"}
-                        className={cn(
-                            'group relative flex items-center justify-center w-9 h-9 rounded-lg',
-                            'transition-all duration-200 ease-out cursor-pointer',
-                            recordEnabled
-                                ? 'bg-red-500/20 text-red-500'
-                                : 'bg-transparent text-muted-foreground hover:text-foreground hover:bg-accent',
-                            (!tabId || rows.every(row => row.actions.length === 0) || isPlaying) && 'opacity-50 cursor-not-allowed'
-                        )}
-                    >
-                        <span className={cn(
-                            'transition-transform duration-150',
-                            recordEnabled ? 'scale-110' : 'group-hover:scale-105',
-                            isRecording && 'animate-pulse'
-                        )}>
-                            <Video size={18} strokeWidth={1.5} />
-                        </span>
-                    </button>
-                    <button
+                        icon={Video}
+                        active={recordEnabled}
+                        variant={recordEnabled ? 'danger' : 'default'}
+                        className={cn(isRecording && 'animate-pulse')}
+                        tooltip={recordEnabled ? "Recording enabled" : "Enable recording"}
+                    />
+
+                    <IconButton
                         onClick={() => setSnapEnabled(!snapEnabled)}
-                        title="Toggle Snapping"
-                        className={cn(
-                            'group relative flex items-center justify-center w-9 h-9 rounded-lg',
-                            'transition-all duration-200 ease-out cursor-pointer',
-                            snapEnabled
-                                ? 'bg-primary/10'
-                                : 'bg-transparent text-muted-foreground hover:text-foreground hover:bg-accent'
-                        )}
-                    >
-                        <span className={cn(
-                            'transition-transform duration-150',
-                            snapEnabled ? 'scale-110' : 'group-hover:scale-105'
-                        )}>
-                            <Magnet size={18} strokeWidth={1.5} />
-                        </span>
-                    </button>
+                        icon={Magnet}
+                        active={snapEnabled}
+                        tooltip="Toggle Snapping"
+                    />
                 </div>
             </div>
 
-            <div ref={timelineContainerRef}>
+            <div ref={timelineContainerRef} className="glass rounded-xl overflow-hidden border border-white/5 shadow-inner bg-black/20">
                 <Timeline
                     ref={timelineRef}
                     editorData={rows}
@@ -835,9 +787,9 @@ const ElementDetailsPanel = (props: {
 
     if (!actionData) {
         return (
-            <div className='mt-4 p-4 bg-card border border-border rounded-lg'>
+            <Card className='mt-4'>
                 <div className='text-sm text-muted-foreground'>Action not found</div>
-            </div>
+            </Card>
         )
     }
 
@@ -895,144 +847,133 @@ const ElementDetailsPanel = (props: {
     }
 
     return (
-        <div className='mt-4 p-4 bg-card border border-border rounded-lg space-y-4'>
+        <Card className='mt-4 space-y-4'>
             {/* Header */}
-            <div className='flex items-center justify-between truncate max-w-full'>
+            <div className='flex items-center justify-between truncate max-w-full pb-2 border-b border-border/30'>
                 <div className='flex items-center gap-2 truncate max-w-full'>
-                    <div className='text-sm font-semibold text-foreground truncate max-w-full'>
+                    <div className='text-sm font-semibold text-foreground truncate max-w-full flex items-center gap-2'>
                         <span className='text-primary truncate max-w-full'>{element.tagName}</span>
-                        {element.id && <span className='text-blue-400 truncate max-w-full'>#{element.id}</span>}
-                        {element.className && typeof element.className === 'string' && <span className='text-yellow-400 truncate max-w-full'>.{element.className.split(' ')[0]}</span>}
+                        {element.id && <span className='text-blue-400 text-xs font-normal truncate max-w-full bg-blue-400/10 px-1.5 py-0.5 rounded-md'>#{element.id}</span>}
+                        {element.className && typeof element.className === 'string' && <span className='text-yellow-400 text-xs font-normal truncate max-w-full bg-yellow-400/10 px-1.5 py-0.5 rounded-md'>.{element.className.split(' ')[0]}</span>}
                     </div>
                 </div>
-                <button
+                <IconButton
                     onClick={onClose}
-                    className='text-muted-foreground hover:text-foreground transition-colors'
-                >
-                    <X size={16} />
-                </button>
+                    icon={X}
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 w-6"
+                />
             </div>
 
             {/* Selector */}
-            <div className='text-xs text-muted-foreground truncate' title={element.selector}>
+            <div className='text-xs text-muted-foreground truncate bg-background/30 p-2 rounded-lg border border-border/30 font-mono' title={element.selector}>
                 {element.selector}
             </div>
 
             {/* Timeline Controls */}
             <div className='space-y-2'>
-                <div className='text-xs font-medium text-foreground'>Timeline</div>
-                <div className='grid grid-cols-3 gap-2'>
-                    <div>
-                        <label className='text-xs text-muted-foreground'>Start</label>
-                        <input
-                            type='number'
-                            value={action.start}
-                            onChange={(e) => {
-                                const newStart = parseFloat(e.target.value)
-                                updateAction({ start: newStart, end: newStart + duration })
-                            }}
-                            step='0.1'
-                            className='w-full px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
-                        />
-                    </div>
-                    <div>
-                        <label className='text-xs text-muted-foreground'>End</label>
-                        <input
-                            type='number'
-                            value={action.end}
-                            onChange={(e) => updateAction({ end: parseFloat(e.target.value) })}
-                            step='0.1'
-                            className='w-full px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
-                        />
-                    </div>
-                    <div>
-                        <label className='text-xs text-muted-foreground'>Duration</label>
-                        <input
-                            type='number'
-                            value={duration.toFixed(2)}
-                            onChange={(e) => updateAction({ end: action.start + parseFloat(e.target.value) })}
-                            step='0.1'
-                            className='w-full px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
-                        />
-                    </div>
-                </div>
+                <Label icon={Clock}>Timeline</Label>
+                <InputGroup className="grid grid-cols-3 gap-2 bg-transparent border-none p-0">
+                    <NumberInput
+                        label="Start"
+                        value={action.start}
+                        onChange={(e) => {
+                            const newStart = parseFloat(e.target.value)
+                            updateAction({ start: newStart, end: newStart + duration })
+                        }}
+                        step={0.1}
+                        icon={Timer}
+                    />
+                    <NumberInput
+                        label="End"
+                        value={action.end}
+                        onChange={(e) => updateAction({ end: parseFloat(e.target.value) })}
+                        step={0.1}
+                        icon={Timer}
+                    />
+                    <NumberInput
+                        label="Duration"
+                        value={parseFloat(duration.toFixed(2))}
+                        onChange={(e) => updateAction({ end: action.start + parseFloat(e.target.value) })}
+                        step={0.1}
+                        icon={Timer}
+                    />
+                </InputGroup>
             </div>
 
             {/* Animation Controls */}
-            <div className='space-y-2'>
-                <div className='text-xs font-medium text-foreground'>Animations</div>
-                <div className='space-y-3'>
-                    {/* In Animation */}
-                    <div>
-                        <label className='text-xs text-muted-foreground'>In Animation</label>
-                        <div className='flex gap-2'>
-                            <select
-                                value={currentElement.inAnimation?.type || 'none'}
+            <div className='space-y-3'>
+                <Label icon={Sparkles}>Animations</Label>
+
+                {/* In Animation */}
+                <div className="bg-secondary/20 p-2 rounded-xl border border-border/30 space-y-2">
+                    <div className='text-[10px] uppercase tracking-wider font-semibold text-muted-foreground ml-1'>In Animation</div>
+                    <div className='flex gap-2'>
+                        <Select
+                            value={currentElement.inAnimation?.type || 'none'}
+                            onChange={(e) => updateElementAnimation('inAnimation', {
+                                type: e.target.value,
+                                duration: currentElement.inAnimation?.duration || 0.3
+                            })}
+                            icon={Layers}
+                        >
+                            <option value='none'>None</option>
+                            <option value='fade-in'>Fade In</option>
+                            <option value='slide-in-left'>Slide In Left</option>
+                            <option value='slide-in-right'>Slide In Right</option>
+                            <option value='slide-in-up'>Slide In Up</option>
+                            <option value='slide-in-down'>Slide In Down</option>
+                            <option value='scale-in'>Scale In</option>
+                        </Select>
+                        <div className='w-24'>
+                            <NumberInput
+                                placeholder='Duration'
+                                value={currentElement.inAnimation?.duration || 0.3}
                                 onChange={(e) => updateElementAnimation('inAnimation', {
-                                    type: e.target.value,
-                                    duration: currentElement.inAnimation?.duration || 0.3
+                                    type: currentElement.inAnimation?.type || 'none',
+                                    duration: parseFloat(e.target.value) || 0
                                 })}
-                                className='flex-1 px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
-                            >
-                                <option value='none'>None</option>
-                                <option value='fade-in'>Fade In</option>
-                                <option value='slide-in-left'>Slide In Left</option>
-                                <option value='slide-in-right'>Slide In Right</option>
-                                <option value='slide-in-up'>Slide In Up</option>
-                                <option value='slide-in-down'>Slide In Down</option>
-                                <option value='scale-in'>Scale In</option>
-                            </select>
-                            <div className='w-20'>
-                                <input
-                                    type='number'
-                                    placeholder='Duration'
-                                    value={currentElement.inAnimation?.duration || 0.3}
-                                    onChange={(e) => updateElementAnimation('inAnimation', {
-                                        type: currentElement.inAnimation?.type || 'none',
-                                        duration: parseFloat(e.target.value) || 0
-                                    })}
-                                    step='0.1'
-                                    min='0'
-                                    className='w-full px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
-                                />
-                            </div>
+                                step={0.1}
+                                min={0}
+                                icon={Timer}
+                            />
                         </div>
                     </div>
+                </div>
 
-                    {/* Out Animation */}
-                    <div>
-                        <label className='text-xs text-muted-foreground'>Out Animation</label>
-                        <div className='flex gap-2'>
-                            <select
-                                value={currentElement.outAnimation?.type || 'none'}
+                {/* Out Animation */}
+                <div className="bg-secondary/20 p-2 rounded-xl border border-border/30 space-y-2">
+                    <div className='text-[10px] uppercase tracking-wider font-semibold text-muted-foreground ml-1'>Out Animation</div>
+                    <div className='flex gap-2'>
+                        <Select
+                            value={currentElement.outAnimation?.type || 'none'}
+                            onChange={(e) => updateElementAnimation('outAnimation', {
+                                type: e.target.value,
+                                duration: currentElement.outAnimation?.duration || 0.3
+                            })}
+                            icon={Layers}
+                        >
+                            <option value='none'>None</option>
+                            <option value='fade-out'>Fade Out</option>
+                            <option value='slide-out-left'>Slide Out Left</option>
+                            <option value='slide-out-right'>Slide Out Right</option>
+                            <option value='slide-out-up'>Slide Out Up</option>
+                            <option value='slide-out-down'>Slide Out Down</option>
+                            <option value='scale-out'>Scale Out</option>
+                        </Select>
+                        <div className='w-24'>
+                            <NumberInput
+                                placeholder='Duration'
+                                value={currentElement.outAnimation?.duration || 0.3}
                                 onChange={(e) => updateElementAnimation('outAnimation', {
-                                    type: e.target.value,
-                                    duration: currentElement.outAnimation?.duration || 0.3
+                                    type: currentElement.outAnimation?.type || 'none',
+                                    duration: parseFloat(e.target.value) || 0
                                 })}
-                                className='flex-1 px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
-                            >
-                                <option value='none'>None</option>
-                                <option value='fade-out'>Fade Out</option>
-                                <option value='slide-out-left'>Slide Out Left</option>
-                                <option value='slide-out-right'>Slide Out Right</option>
-                                <option value='slide-out-up'>Slide Out Up</option>
-                                <option value='slide-out-down'>Slide Out Down</option>
-                                <option value='scale-out'>Scale Out</option>
-                            </select>
-                            <div className='w-20'>
-                                <input
-                                    type='number'
-                                    placeholder='Duration'
-                                    value={currentElement.outAnimation?.duration || 0.3}
-                                    onChange={(e) => updateElementAnimation('outAnimation', {
-                                        type: currentElement.outAnimation?.type || 'none',
-                                        duration: parseFloat(e.target.value) || 0
-                                    })}
-                                    step='0.1'
-                                    min='0'
-                                    className='w-full px-2 py-1 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary'
-                                />
-                            </div>
+                                step={0.1}
+                                min={0}
+                                icon={Timer}
+                            />
                         </div>
                     </div>
                 </div>
@@ -1041,12 +982,12 @@ const ElementDetailsPanel = (props: {
             {/* Delete Button */}
             <button
                 onClick={deleteAction}
-                className='w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-red-400 bg-red-400/10 border border-red-400/20 rounded-lg hover:bg-red-400/20 transition-colors'
+                className='w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-medium text-red-400 bg-red-500/10 border border-red-500/20 rounded-xl hover:bg-red-500/20 transition-all duration-200 active:scale-[0.98]'
             >
                 <Trash2 size={14} />
                 Delete from Timeline
             </button>
-        </div>
+        </Card>
     )
 }
 
@@ -1058,45 +999,50 @@ const ElementNotFoundBanner = (props: {
     const { selector, element, onClose } = props
 
     return (
-        <div className='mt-4 p-4 bg-red-400/5 border border-red-400/20 rounded-lg space-y-3'>
+        <Card className='mt-4 bg-red-500/5 border-red-500/20 space-y-3'>
             {/* Header */}
             <div className='flex items-center justify-between'>
                 <div className='flex items-center gap-2'>
-                    <div className='text-sm font-semibold text-red-400'>
+                    <div className='text-sm font-semibold text-red-400 flex items-center gap-2'>
+                        <span className="relative flex h-2 w-2">
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                            <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500"></span>
+                        </span>
                         Element Not Found
                     </div>
                 </div>
-                <button
+                <IconButton
                     onClick={onClose}
-                    className='text-muted-foreground hover:text-foreground transition-colors'
-                >
-                    <X size={16} />
-                </button>
+                    icon={X}
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 w-6 text-red-400 hover:text-red-300 hover:bg-red-500/20"
+                />
             </div>
 
             {/* Element Info */}
             <div className='space-y-2'>
                 <div className='flex items-center gap-2'>
-                    <div className='text-xs text-foreground'>
-                        <span className='text-primary'>{element.tagName}</span>
-                        {element.id && <span className='text-blue-400'>#{element.id}</span>}
-                        {element.className && typeof element.className === 'string' && <span className='text-yellow-400'>.{element.className.split(' ')[0]}</span>}
+                    <div className='text-xs text-foreground flex items-center gap-2'>
+                        <span className='text-primary font-medium'>{element.tagName}</span>
+                        {element.id && <span className='text-blue-400 bg-blue-400/10 px-1.5 py-0.5 rounded-md'>#{element.id}</span>}
+                        {element.className && typeof element.className === 'string' && <span className='text-yellow-400 bg-yellow-400/10 px-1.5 py-0.5 rounded-md'>.{element.className.split(' ')[0]}</span>}
                     </div>
                 </div>
 
                 {/* Selector */}
                 <div className='text-xs text-muted-foreground'>
-                    <div className='font-medium mb-1'>Selector:</div>
-                    <div className='font-mono bg-background/50 p-2 rounded border border-border break-all'>
+                    <div className='font-medium mb-1 opacity-70'>Selector:</div>
+                    <div className='font-mono bg-background/50 p-2 rounded-lg border border-red-500/10 break-all text-red-300/80'>
                         {selector}
                     </div>
                 </div>
             </div>
 
             {/* Message */}
-            <div className='text-xs text-muted-foreground'>
+            <div className='text-xs text-muted-foreground bg-red-500/5 p-2 rounded-lg border border-red-500/10'>
                 This element cannot be found in the current page. It may have been removed or the page structure has changed.
             </div>
-        </div>
+        </Card>
     )
 }
