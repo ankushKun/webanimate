@@ -1,36 +1,73 @@
 import { useState, useEffect, useRef } from 'react'
-import { Play, Pause, Download, Scissors, AlertCircle } from 'lucide-react'
+import { Play, Pause, Download, Scissors, AlertCircle, Loader2 } from 'lucide-react'
 import { cn } from '../lib/utils'
+import { useFfmpeg } from '../hooks/use-ffmpeg'
+import { saveVideo, getVideo } from '../lib/video-storage'
 
 function VideoEditor() {
     const [videoUrl, setVideoUrl] = useState<string | null>(null)
+    const [videoBlob, setVideoBlob] = useState<Blob | null>(null)
+    const [videoMimeType, setVideoMimeType] = useState<string>('video/webm')
     const [isPlaying, setIsPlaying] = useState(false)
     const [currentTime, setCurrentTime] = useState(0)
     const [duration, setDuration] = useState(0)
     const [error, setError] = useState<string | null>(null)
+    const [trimStart, setTrimStart] = useState(0)
+    const [trimEnd, setTrimEnd] = useState(0)
     const videoRef = useRef<HTMLVideoElement>(null)
 
-    // Get video URL from chrome.storage.session on mount
+    // FFmpeg hook
+    const { loaded: ffmpegLoaded, loading: ffmpegLoading, load: loadFfmpeg, trimVideo, isProcessing, progress } = useFfmpeg()
+
+    // Get video URL from chrome.storage.session on mount or load from IndexedDB
     useEffect(() => {
         const loadVideo = async () => {
             try {
+                // Check for new video handoff from sidepanel
                 const result = await chrome.storage.session.get(['editorVideoUrl', 'editorVideoMimeType'])
 
                 if (result.editorVideoUrl) {
-                    setVideoUrl(result.editorVideoUrl)
+                    const mimeType = result.editorVideoMimeType || 'video/webm'
+                    setVideoMimeType(mimeType)
 
-                    // Clear the stored video URL after loading
+                    // Fetch the blob
+                    const response = await fetch(result.editorVideoUrl)
+                    const blob = await response.blob()
+
+                    // Persist the blob immediately
+                    await saveVideo(blob, mimeType)
+
+                    setVideoUrl(result.editorVideoUrl)
+                    setVideoBlob(blob)
+
+                    // Load FFmpeg
+                    loadFfmpeg()
+
+                    // Clear the stored video URL
                     await chrome.storage.session.remove(['editorVideoUrl', 'editorVideoMimeType'])
                 } else {
-                    setError('No video provided')
+                    // Try to load from persistence
+                    const stored = await getVideo()
+                    if (stored) {
+                        const newUrl = URL.createObjectURL(stored.blob)
+                        setVideoUrl(newUrl)
+                        setVideoMimeType(stored.mimeType)
+                        setVideoBlob(stored.blob)
+
+                        // Load FFmpeg
+                        loadFfmpeg()
+                    } else {
+                        setError('No video provided')
+                    }
                 }
             } catch (e) {
+                console.error(e)
                 setError('Failed to load video')
             }
         }
 
         loadVideo()
-    }, [])
+    }, [loadFfmpeg])
 
     // Handle video events
     useEffect(() => {
@@ -38,7 +75,10 @@ function VideoEditor() {
         if (!video) return
 
         const handleTimeUpdate = () => setCurrentTime(video.currentTime)
-        const handleLoadedMetadata = () => setDuration(video.duration)
+        const handleLoadedMetadata = () => {
+            setDuration(video.duration)
+            setTrimEnd(video.duration)
+        }
         const handlePlay = () => setIsPlaying(true)
         const handlePause = () => setIsPlaying(false)
         const handleEnded = () => setIsPlaying(false)
@@ -87,6 +127,43 @@ function VideoEditor() {
         a.click()
     }
 
+    const handleSetTrimStart = () => {
+        setTrimStart(currentTime)
+    }
+
+    const handleSetTrimEnd = () => {
+        setTrimEnd(currentTime)
+    }
+
+    const handleApplyTrim = async () => {
+        if (!videoBlob || !ffmpegLoaded || trimStart >= trimEnd) return
+
+        const trimmedBlob = await trimVideo(videoBlob, trimStart, trimEnd, videoMimeType)
+
+        if (trimmedBlob) {
+            // Revoke old URL and create new one
+            if (videoUrl) {
+                URL.revokeObjectURL(videoUrl)
+            }
+
+            // Save to persistence
+            await saveVideo(trimmedBlob, videoMimeType)
+
+            const newUrl = URL.createObjectURL(trimmedBlob)
+            setVideoUrl(newUrl)
+            setVideoBlob(trimmedBlob)
+
+            // Reset trim markers
+            setTrimStart(0)
+            setCurrentTime(0)
+
+            // Wait for video to load new duration
+            if (videoRef.current) {
+                videoRef.current.load()
+            }
+        }
+    }
+
     const formatTime = (seconds: number) => {
         const mins = Math.floor(seconds / 60)
         const secs = Math.floor(seconds % 60)
@@ -124,17 +201,19 @@ function VideoEditor() {
                     </div>
                     <div>
                         <h1 className="text-sm font-semibold text-white">WebAnimate Editor</h1>
-                        <p className="text-xs text-white/40">Video editing coming soon</p>
+                        <p className="text-xs text-white/40">
+                            {ffmpegLoading ? 'Loading FFmpeg...' : ffmpegLoaded ? 'FFmpeg ready' : 'Powered by FFmpeg.wasm'}
+                        </p>
                     </div>
                 </div>
                 <button
                     onClick={handleDownload}
-                    disabled={!videoUrl}
+                    disabled={!videoUrl || isProcessing}
                     className={cn(
                         'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all',
                         'bg-primary/90 text-primary-foreground hover:bg-primary',
                         'hover:shadow-[0_0_20px_rgba(147,255,100,0.2)]',
-                        !videoUrl && 'opacity-50 cursor-not-allowed'
+                        (!videoUrl || isProcessing) && 'opacity-50 cursor-not-allowed'
                     )}
                 >
                     <Download size={16} />
@@ -156,54 +235,94 @@ function VideoEditor() {
                             />
                         )}
 
-                        {/* Play button overlay */}
-                        <button
-                            onClick={handlePlayPause}
-                            className={cn(
-                                'absolute inset-0 flex items-center justify-center',
-                                'bg-black/30 backdrop-blur-[2px] transition-opacity duration-200',
-                                isPlaying ? 'opacity-0 hover:opacity-100' : 'opacity-100'
-                            )}
-                        >
-                            <div className={cn(
-                                'w-20 h-20 rounded-full flex items-center justify-center',
-                                'bg-white/10 backdrop-blur-md border border-white/20',
-                                'transition-transform duration-200',
-                                'hover:scale-110 hover:bg-white/20'
-                            )}>
-                                {isPlaying ? (
-                                    <Pause size={32} className="text-white" />
-                                ) : (
-                                    <Play size={32} className="text-white ml-1" />
-                                )}
+                        {/* Processing overlay */}
+                        {isProcessing && (
+                            <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 backdrop-blur-sm">
+                                <Loader2 size={48} className="text-primary animate-spin mb-4" />
+                                <div className="text-white font-medium mb-2">Processing video...</div>
+                                <div className="text-white/60 text-sm">{progress}%</div>
                             </div>
-                        </button>
+                        )}
+
+                        {/* Play button overlay */}
+                        {!isProcessing && (
+                            <button
+                                onClick={handlePlayPause}
+                                className={cn(
+                                    'absolute inset-0 flex items-center justify-center',
+                                    'bg-black/30 backdrop-blur-[2px] transition-opacity duration-200',
+                                    isPlaying ? 'opacity-0 hover:opacity-100' : 'opacity-100'
+                                )}
+                            >
+                                <div className={cn(
+                                    'w-20 h-20 rounded-full flex items-center justify-center',
+                                    'bg-white/10 backdrop-blur-md border border-white/20',
+                                    'transition-transform duration-200',
+                                    'hover:scale-110 hover:bg-white/20'
+                                )}>
+                                    {isPlaying ? (
+                                        <Pause size={32} className="text-white" />
+                                    ) : (
+                                        <Play size={32} className="text-white ml-1" />
+                                    )}
+                                </div>
+                            </button>
+                        )}
                     </div>
                 </div>
 
                 {/* Timeline Controls */}
                 <div className="mt-6 max-w-4xl mx-auto w-full">
                     <div className="bg-zinc-900/80 rounded-xl border border-white/10 p-4">
-                        {/* Progress Bar */}
+                        {/* Progress Bar with Trim Markers */}
                         <div className="mb-4">
-                            <input
-                                type="range"
-                                min={0}
-                                max={duration || 100}
-                                step={0.01}
-                                value={currentTime}
-                                onChange={handleSeek}
-                                className="w-full h-2 bg-white/10 rounded-full appearance-none cursor-pointer
-                                    [&::-webkit-slider-thumb]:appearance-none
-                                    [&::-webkit-slider-thumb]:w-4
-                                    [&::-webkit-slider-thumb]:h-4
-                                    [&::-webkit-slider-thumb]:rounded-full
-                                    [&::-webkit-slider-thumb]:bg-primary
-                                    [&::-webkit-slider-thumb]:shadow-[0_0_10px_rgba(147,255,100,0.4)]
-                                    [&::-webkit-slider-thumb]:cursor-pointer
-                                    [&::-webkit-slider-thumb]:transition-transform
-                                    [&::-webkit-slider-thumb]:hover:scale-125"
-                            />
+                            <div className="relative">
+                                <input
+                                    type="range"
+                                    min={0}
+                                    max={duration || 100}
+                                    step={0.01}
+                                    value={currentTime}
+                                    onChange={handleSeek}
+                                    className="w-full h-2 bg-white/10 rounded-full appearance-none cursor-pointer
+                                        [&::-webkit-slider-thumb]:appearance-none
+                                        [&::-webkit-slider-thumb]:w-4
+                                        [&::-webkit-slider-thumb]:h-4
+                                        [&::-webkit-slider-thumb]:rounded-full
+                                        [&::-webkit-slider-thumb]:bg-primary
+                                        [&::-webkit-slider-thumb]:shadow-[0_0_10px_rgba(147,255,100,0.4)]
+                                        [&::-webkit-slider-thumb]:cursor-pointer
+                                        [&::-webkit-slider-thumb]:transition-transform
+                                        [&::-webkit-slider-thumb]:hover:scale-125"
+                                />
+                                {/* Trim markers */}
+                                {duration > 0 && ffmpegLoaded && (
+                                    <>
+                                        {/* Start marker */}
+                                        {trimStart > 0 && (
+                                            <div
+                                                className="absolute top-0 h-8 w-0.5 bg-blue-400 pointer-events-none"
+                                                style={{ left: `${(trimStart / duration) * 100}%`, transform: 'translateY(-50%)' }}
+                                            >
+                                                <div className="absolute -left-6 -top-5 text-[10px] text-blue-400 font-mono whitespace-nowrap">
+                                                    {formatTime(trimStart)}
+                                                </div>
+                                            </div>
+                                        )}
+                                        {/* End marker */}
+                                        {trimEnd < duration && (
+                                            <div
+                                                className="absolute top-0 h-8 w-0.5 bg-orange-400 pointer-events-none"
+                                                style={{ left: `${(trimEnd / duration) * 100}%`, transform: 'translateY(-50%)' }}
+                                            >
+                                                <div className="absolute -left-6 -top-5 text-[10px] text-orange-400 font-mono whitespace-nowrap">
+                                                    {formatTime(trimEnd)}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </>
+                                )}
+                            </div>
                         </div>
 
                         {/* Controls Row */}
@@ -232,11 +351,69 @@ function VideoEditor() {
                                 <span className="text-white/40">{formatTime(duration)}</span>
                             </div>
 
-                            {/* Placeholder for future tools */}
+                            {/* Trim Controls */}
                             <div className="flex items-center gap-2">
-                                <div className="text-xs text-white/30 px-3 py-1.5 rounded-lg bg-white/5 border border-white/5">
-                                    Editing tools coming soon
-                                </div>
+                                {!ffmpegLoaded ? (
+                                    <div className="flex items-center gap-2 text-xs text-white/40 px-3 py-1.5 rounded-lg bg-white/5 border border-white/5">
+                                        {ffmpegLoading ? (
+                                            <>
+                                                <Loader2 size={12} className="animate-spin" />
+                                                <span>Loading FFmpeg...</span>
+                                            </>
+                                        ) : (
+                                            <span>Initializing...</span>
+                                        )}
+                                    </div>
+                                ) : (
+                                    <>
+                                        <button
+                                            onClick={handleSetTrimStart}
+                                            disabled={isProcessing}
+                                            className={cn(
+                                                'text-xs px-3 py-1.5 rounded-lg transition-all border',
+                                                'bg-white/5 hover:bg-white/10 text-white/70 hover:text-white/90',
+                                                'border-white/10 hover:border-white/20',
+                                                isProcessing && 'opacity-50 cursor-not-allowed'
+                                            )}
+                                        >
+                                            Set Start
+                                        </button>
+                                        <button
+                                            onClick={handleSetTrimEnd}
+                                            disabled={isProcessing}
+                                            className={cn(
+                                                'text-xs px-3 py-1.5 rounded-lg transition-all border',
+                                                'bg-white/5 hover:bg-white/10 text-white/70 hover:text-white/90',
+                                                'border-white/10 hover:border-white/20',
+                                                isProcessing && 'opacity-50 cursor-not-allowed'
+                                            )}
+                                        >
+                                            Set End
+                                        </button>
+                                        <button
+                                            onClick={handleApplyTrim}
+                                            disabled={isProcessing || trimStart >= trimEnd || trimStart === 0 && trimEnd === duration}
+                                            className={cn(
+                                                'flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg transition-all border font-medium',
+                                                'bg-primary/20 hover:bg-primary/30 text-primary hover:text-primary',
+                                                'border-primary/30 hover:border-primary/50',
+                                                (isProcessing || trimStart >= trimEnd || trimStart === 0 && trimEnd === duration) && 'opacity-50 cursor-not-allowed'
+                                            )}
+                                        >
+                                            {isProcessing ? (
+                                                <>
+                                                    <Loader2 size={12} className="animate-spin" />
+                                                    <span>{progress}%</span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <Scissors size={12} />
+                                                    <span>Apply Trim</span>
+                                                </>
+                                            )}
+                                        </button>
+                                    </>
+                                )}
                             </div>
                         </div>
                     </div>
