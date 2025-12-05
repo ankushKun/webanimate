@@ -129,8 +129,25 @@ function hideHighlight() {
 
 // Get a unique CSS selector for an element
 function getElementSelector(element: HTMLElement): string {
+    // Priority 1: ID is the most stable
     if (element.id) {
         return `#${element.id}`
+    }
+
+    // Priority 2: Data attributes (often more stable than classes)
+    const dataAttrs: string[] = []
+    Array.from(element.attributes).forEach(attr => {
+        if (attr.name.startsWith('data-') && attr.value) {
+            dataAttrs.push(`[${attr.name}="${attr.value}"]`)
+        }
+    })
+    if (dataAttrs.length > 0) {
+        const dataSelector = element.tagName.toLowerCase() + dataAttrs[0]
+        // Verify uniqueness
+        const matches = document.querySelectorAll(dataSelector)
+        if (matches.length === 1) {
+            return dataSelector
+        }
     }
 
     const path: string[] = []
@@ -145,6 +162,17 @@ function getElementSelector(element: HTMLElement): string {
             break
         }
 
+        // Try data attributes first (more stable than classes)
+        const dataAttr = Array.from(current.attributes).find(attr =>
+            attr.name.startsWith('data-') && attr.value
+        )
+        if (dataAttr) {
+            selector += `[${dataAttr.name}="${dataAttr.value}"]`
+            path.unshift(selector)
+            current = current.parentElement
+            continue
+        }
+
         // Handle className - can be string or DOMTokenList
         let classNameStr = ''
         if (typeof current.className === 'string') {
@@ -154,8 +182,9 @@ function getElementSelector(element: HTMLElement): string {
             classNameStr = current.getAttribute('class') || ''
         }
 
+        // Use more classes if available (up to 3 instead of 2) for better uniqueness
         if (classNameStr && classNameStr.trim()) {
-            const classes = classNameStr.trim().split(/\s+/).filter(c => c).slice(0, 2)
+            const classes = classNameStr.trim().split(/\s+/).filter(c => c && !c.includes('[') && !c.includes(']')).slice(0, 3)
             if (classes.length) {
                 selector += '.' + classes.join('.')
             }
@@ -200,6 +229,14 @@ function getElementInfo(element: HTMLElement) {
         }
     }
 
+    // Get data attributes for more stable identification
+    const dataAttributes: Record<string, string> = {}
+    Array.from(element.attributes).forEach(attr => {
+        if (attr.name.startsWith('data-')) {
+            dataAttributes[attr.name] = attr.value
+        }
+    })
+
     return {
         tagName: element.tagName.toLowerCase(),
         id: element.id || null,
@@ -224,6 +261,8 @@ function getElementInfo(element: HTMLElement) {
             opacity: computedStyle.opacity,
         },
         innerText: element.innerText?.slice(0, 100) || null,
+        // Store additional identifying info for fallback
+        dataAttributes: Object.keys(dataAttributes).length > 0 ? dataAttributes : undefined,
     }
 }
 
@@ -323,6 +362,116 @@ function updateTimelineHighlight() {
     }
 }
 
+// Find element using multiple fallback strategies
+function findElementWithFallback(elementInfo: any): HTMLElement | null {
+    // Strategy 1: Try the original selector
+    try {
+        const element = document.querySelector(elementInfo.selector) as HTMLElement
+        if (element) {
+            console.log('[WebAnimate] Found element using original selector')
+            return element
+        }
+    } catch (error) {
+        console.warn('[WebAnimate] Error with original selector:', elementInfo.selector, error)
+    }
+
+    // Strategy 2: Try finding by ID if available
+    if (elementInfo.id) {
+        try {
+            const element = document.getElementById(elementInfo.id) as HTMLElement
+            if (element && element.tagName.toLowerCase() === elementInfo.tagName.toLowerCase()) {
+                console.log('[WebAnimate] Found element using ID')
+                return element
+            }
+        } catch (error) {
+            console.warn('[WebAnimate] Error finding by ID:', error)
+        }
+    }
+
+    // Strategy 3: Try finding by data attributes
+    if (elementInfo.dataAttributes && Object.keys(elementInfo.dataAttributes).length > 0) {
+        try {
+            let dataSelector = elementInfo.tagName
+            for (const [key, value] of Object.entries(elementInfo.dataAttributes)) {
+                dataSelector += `[${key}="${value}"]`
+            }
+            const element = document.querySelector(dataSelector) as HTMLElement
+            if (element) {
+                console.log('[WebAnimate] Found element using data attributes')
+                return element
+            }
+        } catch (error) {
+            console.warn('[WebAnimate] Error finding by data attributes:', error)
+        }
+    }
+
+    // Strategy 4: Try finding by position (rect) - find element at similar position
+    if (elementInfo.rect) {
+        try {
+            const candidates = document.elementsFromPoint(
+                elementInfo.rect.left + elementInfo.rect.width / 2,
+                elementInfo.rect.top + elementInfo.rect.height / 2
+            ) as HTMLElement[]
+
+            // Find the best match by tag name and similar dimensions
+            for (const candidate of candidates) {
+                if (candidate.tagName.toLowerCase() === elementInfo.tagName.toLowerCase()) {
+                    const candidateRect = candidate.getBoundingClientRect()
+                    const sizeMatch = Math.abs(candidateRect.width - elementInfo.rect.width) < 10 &&
+                        Math.abs(candidateRect.height - elementInfo.rect.height) < 10
+
+                    if (sizeMatch) {
+                        console.log('[WebAnimate] Found element using position matching')
+                        return candidate
+                    }
+                }
+            }
+        } catch (error) {
+            console.warn('[WebAnimate] Error finding by position:', error)
+        }
+    }
+
+    // Strategy 5: Try finding by tag + text content (if available and unique enough)
+    if (elementInfo.innerText && elementInfo.innerText.trim().length > 0 && elementInfo.innerText.trim().length < 50) {
+        try {
+            const allElements = document.querySelectorAll(elementInfo.tagName)
+            for (const el of Array.from(allElements) as HTMLElement[]) {
+                if (el.innerText?.trim() === elementInfo.innerText.trim()) {
+                    const elRect = el.getBoundingClientRect()
+                    // Verify it's roughly in the same position
+                    if (Math.abs(elRect.top - elementInfo.rect.top) < 100 &&
+                        Math.abs(elRect.left - elementInfo.rect.left) < 100) {
+                        console.log('[WebAnimate] Found element using text content')
+                        return el
+                    }
+                }
+            }
+        } catch (error) {
+            console.warn('[WebAnimate] Error finding by text content:', error)
+        }
+    }
+
+    // Strategy 6: Try finding by exact position match (last resort)
+    try {
+        const allElements = document.querySelectorAll(elementInfo.tagName)
+        for (const el of Array.from(allElements) as HTMLElement[]) {
+            const elRect = el.getBoundingClientRect()
+            // Check if position and size match very closely (within 5px)
+            if (Math.abs(elRect.top - elementInfo.rect.top) < 5 &&
+                Math.abs(elRect.left - elementInfo.rect.left) < 5 &&
+                Math.abs(elRect.width - elementInfo.rect.width) < 5 &&
+                Math.abs(elRect.height - elementInfo.rect.height) < 5) {
+                console.log('[WebAnimate] Found element using exact position match')
+                return el
+            }
+        }
+    } catch (error) {
+        console.warn('[WebAnimate] Error with position-based search:', error)
+    }
+
+    return null
+}
+
 // Highlight element from timeline selection
 function highlightElementFromTimeline(elementInfo: any): { found: boolean, selector?: string } {
     // Clear any previous timeline highlight
@@ -330,17 +479,11 @@ function highlightElementFromTimeline(elementInfo: any): { found: boolean, selec
         clearTimelineHighlight()
     }
 
-    // Find the element using the selector
-    let element: HTMLElement | null = null
-
-    try {
-        element = document.querySelector(elementInfo.selector) as HTMLElement
-    } catch (error) {
-        console.error('[WebAnimate] Error querying selector:', elementInfo.selector, error)
-    }
+    // Find the element using multiple fallback strategies
+    let element: HTMLElement | null = findElementWithFallback(elementInfo)
 
     if (!element) {
-        console.warn('[WebAnimate] Element not found with selector:', elementInfo.selector)
+        console.warn('[WebAnimate] Element not found with any strategy:', elementInfo.selector)
         console.warn('[WebAnimate] Element info:', elementInfo)
 
         // Try to verify selector is valid by testing it

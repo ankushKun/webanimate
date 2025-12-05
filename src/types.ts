@@ -65,6 +65,7 @@ export type ElementInfo = {
     rect: ElementRect
     computedStyle: ElementComputedStyle
     innerText: string | null
+    dataAttributes?: Record<string, string> // Data attributes for more stable element identification
     inAnimation?: ElementAnimation
     outAnimation?: ElementAnimation
 }
