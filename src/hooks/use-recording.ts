@@ -62,10 +62,10 @@ export function useRecording({ tabId, onRecordingComplete }: UseRecordingOptions
                         video: true,
                         videoConstraints: {
                             mandatory: {
-                                minWidth: tabWidth * 2,
-                                maxWidth: tabWidth * 4,
-                                minHeight: tabHeight * 2,
-                                maxHeight: tabHeight * 4,
+                                minWidth: tabWidth,
+                                maxWidth: tabWidth * 2,
+                                minHeight: tabHeight,
+                                maxHeight: tabHeight * 2,
                                 minFrameRate: MIN_FRAME_RATE,
                                 maxFrameRate: MAX_FRAME_RATE
                             }
