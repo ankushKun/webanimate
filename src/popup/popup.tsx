@@ -1,5 +1,5 @@
 import { useTab } from '../hooks/use-tab'
-import { ArrowRight, Sparkles } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import { cn } from '../lib/utils'
 
 function Popup() {
@@ -13,10 +13,8 @@ function Popup() {
 
   return (
     <div className='w-[300px] h-[350px] flex flex-col items-center justify-center p-6 bg-zinc-900 text-foreground relative overflow-hidden'>
-
-
       <div className="z-10 flex flex-col items-center gap-6 w-full">
-        {/* Action */}
+        {/* Action Button */}
         <button
           onClick={openSidepanel}
           disabled={!tabId}
@@ -31,7 +29,7 @@ function Popup() {
           <ArrowRight size={16} strokeWidth={2.5} className="transition-transform duration-200 group-hover:translate-x-1" />
         </button>
 
-        {/* Footer */}
+        {/* Version Footer */}
         <div className="text-[10px] text-muted-foreground/50 text-center">
           v1.0.0
         </div>

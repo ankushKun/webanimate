@@ -1,19 +1,17 @@
 import { Message } from "../types"
+import { debug } from "../lib/debug"
 
-// Triggers when extension is installed
+// Initialize extension on install
 chrome.runtime.onInstalled.addListener((details) => {
-    console.log('[WebAnimate] Extension installed:', details.reason)
-    chrome.storage.local.set({
-        isEnabled: false,
-    })
+    debug.log('Extension installed:', details.reason)
 })
 
-// Triggers when a message is sent from a popup or content script
-chrome.runtime.onMessage.addListener(({ message }: { message: Message }, sender, sendResponse) => {
-    console.log('[WebAnimate] Background received message:', message, 'from:', sender, sendResponse)
+// Handle messages from popup or content script
+chrome.runtime.onMessage.addListener(({ message }: { message: Message }, sender) => {
+    debug.log('Background received message:', message, 'from:', sender.tab?.url || 'extension')
 })
 
-// Allows the side panel to be opened programmatically
+// Allow the side panel to be opened programmatically
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false })
 
 export { }

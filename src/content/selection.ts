@@ -1,10 +1,8 @@
-// Handles the selection of an element
-// Creates an overlay element and a tooltip element
-// Handles the mouse over and out events
-// Handles the click event
-// Handles the keyboard event
+// Handles element selection for the WebAnimate extension
+// Manages overlay elements, tooltips, and element finding strategies
 
 import { MessageType } from "../types"
+import { debug } from "../lib/debug"
 
 let isInspecting = false
 let selectedElement: HTMLElement | null = null
@@ -15,7 +13,10 @@ let timelineHighlightedElement: HTMLElement | null = null
 let highlightOverlay: HTMLDivElement | null = null
 let infoTooltip: HTMLDivElement | null = null
 
-// Create the highlight overlay element
+// ============================================================================
+// Overlay Management
+// ============================================================================
+
 function createOverlayElements() {
     // Highlight overlay
     highlightOverlay = document.createElement('div')
@@ -56,7 +57,6 @@ function createOverlayElements() {
     document.body.appendChild(infoTooltip)
 }
 
-// Remove overlay elements
 function removeOverlayElements() {
     highlightOverlay?.remove()
     infoTooltip?.remove()
@@ -64,7 +64,6 @@ function removeOverlayElements() {
     infoTooltip = null
 }
 
-// Update highlight position based on element
 function updateHighlight(element: HTMLElement) {
     if (!highlightOverlay || !infoTooltip) return
 
@@ -87,7 +86,6 @@ function updateHighlight(element: HTMLElement) {
         : ''
     const dimensions = `${Math.round(rect.width)}×${Math.round(rect.height)}`
 
-    const selector = `${tagName}${id}${classes}`
     infoTooltip.innerHTML = `
         <span style="color: #93ff64; font-weight: 600;">${tagName}</span><span style="color: #64b5f6;">${id}</span><span style="color: #ffd54f;">${classes}</span>
         <span style="color: #888; margin-left: 8px;">${dimensions}</span>
@@ -121,13 +119,15 @@ function updateHighlight(element: HTMLElement) {
     })
 }
 
-// Hide highlight
 function hideHighlight() {
     if (highlightOverlay) highlightOverlay.style.display = 'none'
     if (infoTooltip) infoTooltip.style.display = 'none'
 }
 
-// Get a unique CSS selector for an element
+// ============================================================================
+// CSS Selector Generation
+// ============================================================================
+
 function getElementSelector(element: HTMLElement): string {
     // Priority 1: ID is the most stable
     if (element.id) {
@@ -143,7 +143,6 @@ function getElementSelector(element: HTMLElement): string {
     })
     if (dataAttrs.length > 0) {
         const dataSelector = element.tagName.toLowerCase() + dataAttrs[0]
-        // Verify uniqueness
         const matches = document.querySelectorAll(dataSelector)
         if (matches.length === 1) {
             return dataSelector
@@ -178,11 +177,10 @@ function getElementSelector(element: HTMLElement): string {
         if (typeof current.className === 'string') {
             classNameStr = current.className
         } else if (current.className) {
-            // DOMTokenList or other - use getAttribute which always returns a string or null
             classNameStr = current.getAttribute('class') || ''
         }
 
-        // Use more classes if available (up to 3 instead of 2) for better uniqueness
+        // Use more classes if available (up to 3)
         if (classNameStr && classNameStr.trim()) {
             const classes = classNameStr.trim().split(/\s+/).filter(c => c && !c.includes('[') && !c.includes(']')).slice(0, 3)
             if (classes.length) {
@@ -193,13 +191,10 @@ function getElementSelector(element: HTMLElement): string {
         // Add nth-child if needed for uniqueness
         const parent = current.parentElement
         if (parent) {
-            // Check if there are multiple children with the same tag
             const siblings = Array.from(parent.children).filter(
                 child => child.tagName === current!.tagName
             )
             if (siblings.length > 1) {
-                // nth-child counts ALL children, not just same tag
-                // Find the actual position among all children
                 const allChildren = Array.from(parent.children)
                 const actualIndex = allChildren.indexOf(current) + 1
                 selector += `:nth-child(${actualIndex})`
@@ -213,7 +208,10 @@ function getElementSelector(element: HTMLElement): string {
     return path.join(' > ')
 }
 
-// Get element info for sending to side panel
+// ============================================================================
+// Element Information
+// ============================================================================
+
 function getElementInfo(element: HTMLElement) {
     const rect = element.getBoundingClientRect()
     const computedStyle = window.getComputedStyle(element)
@@ -224,7 +222,6 @@ function getElementInfo(element: HTMLElement) {
         if (typeof element.className === 'string') {
             classNameValue = element.className
         } else {
-            // DOMTokenList or other object - convert to string
             classNameValue = String(element.className) || null
         }
     }
@@ -261,12 +258,14 @@ function getElementInfo(element: HTMLElement) {
             opacity: computedStyle.opacity,
         },
         innerText: element.innerText?.slice(0, 100) || null,
-        // Store additional identifying info for fallback
         dataAttributes: Object.keys(dataAttributes).length > 0 ? dataAttributes : undefined,
     }
 }
 
-// Mouse event handlers
+// ============================================================================
+// Event Handlers
+// ============================================================================
+
 function handleMouseOver(e: MouseEvent) {
     if (!isInspecting) return
 
@@ -284,7 +283,6 @@ function handleMouseOut(e: MouseEvent) {
     const relatedTarget = e.relatedTarget as HTMLElement
     if (relatedTarget?.id?.startsWith('webanimate-')) return
 
-    // Only hide if we're leaving to nothing or outside the document
     if (!relatedTarget || !document.body.contains(relatedTarget)) {
         hoveredElement = null
         hideHighlight()
@@ -313,7 +311,6 @@ function handleClick(e: MouseEvent) {
 }
 
 function handleKeyDown(e: KeyboardEvent) {
-    // Escape to cancel inspection
     if (e.key === 'Escape' && isInspecting) {
         stopInspection()
         chrome.runtime.sendMessage({
@@ -325,7 +322,10 @@ function handleKeyDown(e: KeyboardEvent) {
     }
 }
 
-// Start inspection mode
+// ============================================================================
+// Inspection Mode
+// ============================================================================
+
 function startInspection() {
     isInspecting = true
     createOverlayElements()
@@ -335,11 +335,9 @@ function startInspection() {
     document.addEventListener('click', handleClick, true)
     document.addEventListener('keydown', handleKeyDown, true)
 
-    // Change cursor
     document.body.style.cursor = 'crosshair'
 }
 
-// Stop inspection mode
 function stopInspection() {
     isInspecting = false
     hoveredElement = null
@@ -350,41 +348,35 @@ function stopInspection() {
     document.removeEventListener('keydown', handleKeyDown, true)
 
     removeOverlayElements()
-
-    // Restore cursor
     document.body.style.cursor = ''
 }
 
-// Update highlight position on scroll/resize
-function updateTimelineHighlight() {
-    if (timelineHighlightedElement) {
-        updateHighlight(timelineHighlightedElement)
-    }
-}
+// ============================================================================
+// Element Finding Strategies
+// ============================================================================
 
-// Find element using multiple fallback strategies
 function findElementWithFallback(elementInfo: any): HTMLElement | null {
     // Strategy 1: Try the original selector
     try {
         const element = document.querySelector(elementInfo.selector) as HTMLElement
         if (element) {
-            console.log('[WebAnimate] Found element using original selector')
+            debug.log('Found element using original selector')
             return element
         }
-    } catch (error) {
-        // Error with selector - silently continue to next strategy
+    } catch {
+        // Continue to next strategy
     }
 
-    // Strategy 2: Try finding by ID if available
+    // Strategy 2: Try finding by ID
     if (elementInfo.id) {
         try {
             const element = document.getElementById(elementInfo.id) as HTMLElement
             if (element && element.tagName.toLowerCase() === elementInfo.tagName.toLowerCase()) {
-                console.log('[WebAnimate] Found element using ID')
+                debug.log('Found element using ID')
                 return element
             }
-        } catch (error) {
-            // Error finding by ID - silently continue to next strategy
+        } catch {
+            // Continue to next strategy
         }
     }
 
@@ -397,15 +389,15 @@ function findElementWithFallback(elementInfo: any): HTMLElement | null {
             }
             const element = document.querySelector(dataSelector) as HTMLElement
             if (element) {
-                console.log('[WebAnimate] Found element using data attributes')
+                debug.log('Found element using data attributes')
                 return element
             }
-        } catch (error) {
-            // Error finding by data attributes - silently continue to next strategy
+        } catch {
+            // Continue to next strategy
         }
     }
 
-    // Strategy 4: Try finding by position (rect) - find element at similar position
+    // Strategy 4: Try finding by position (rect)
     if (elementInfo.rect) {
         try {
             const candidates = document.elementsFromPoint(
@@ -413,7 +405,6 @@ function findElementWithFallback(elementInfo: any): HTMLElement | null {
                 elementInfo.rect.top + elementInfo.rect.height / 2
             ) as HTMLElement[]
 
-            // Find the best match by tag name and similar dimensions
             for (const candidate of candidates) {
                 if (candidate.tagName.toLowerCase() === elementInfo.tagName.toLowerCase()) {
                     const candidateRect = candidate.getBoundingClientRect()
@@ -421,33 +412,32 @@ function findElementWithFallback(elementInfo: any): HTMLElement | null {
                         Math.abs(candidateRect.height - elementInfo.rect.height) < 10
 
                     if (sizeMatch) {
-                        console.log('[WebAnimate] Found element using position matching')
+                        debug.log('Found element using position matching')
                         return candidate
                     }
                 }
             }
-        } catch (error) {
-            // Error finding by position - silently continue to next strategy
+        } catch {
+            // Continue to next strategy
         }
     }
 
-    // Strategy 5: Try finding by tag + text content (if available and unique enough)
+    // Strategy 5: Try finding by tag + text content
     if (elementInfo.innerText && elementInfo.innerText.trim().length > 0 && elementInfo.innerText.trim().length < 50) {
         try {
             const allElements = document.querySelectorAll(elementInfo.tagName)
             for (const el of Array.from(allElements) as HTMLElement[]) {
                 if (el.innerText?.trim() === elementInfo.innerText.trim()) {
                     const elRect = el.getBoundingClientRect()
-                    // Verify it's roughly in the same position
                     if (Math.abs(elRect.top - elementInfo.rect.top) < 100 &&
                         Math.abs(elRect.left - elementInfo.rect.left) < 100) {
-                        console.log('[WebAnimate] Found element using text content')
+                        debug.log('Found element using text content')
                         return el
                     }
                 }
             }
-        } catch (error) {
-            // Error finding by text content - silently continue to next strategy
+        } catch {
+            // Continue to next strategy
         }
     }
 
@@ -456,34 +446,39 @@ function findElementWithFallback(elementInfo: any): HTMLElement | null {
         const allElements = document.querySelectorAll(elementInfo.tagName)
         for (const el of Array.from(allElements) as HTMLElement[]) {
             const elRect = el.getBoundingClientRect()
-            // Check if position and size match very closely (within 5px)
             if (Math.abs(elRect.top - elementInfo.rect.top) < 5 &&
                 Math.abs(elRect.left - elementInfo.rect.left) < 5 &&
                 Math.abs(elRect.width - elementInfo.rect.width) < 5 &&
                 Math.abs(elRect.height - elementInfo.rect.height) < 5) {
-                console.log('[WebAnimate] Found element using exact position match')
+                debug.log('Found element using exact position match')
                 return el
             }
         }
-    } catch (error) {
-        // Error with position-based search - silently return null
+    } catch {
+        // All strategies exhausted
     }
 
     return null
 }
 
-// Highlight element from timeline selection
+// ============================================================================
+// Timeline Highlight
+// ============================================================================
+
+function updateTimelineHighlight() {
+    if (timelineHighlightedElement) {
+        updateHighlight(timelineHighlightedElement)
+    }
+}
+
 function highlightElementFromTimeline(elementInfo: any): { found: boolean, selector?: string } {
-    // Clear any previous timeline highlight
     if (timelineHighlightedElement) {
         clearTimelineHighlight()
     }
 
-    // Find the element using multiple fallback strategies
-    let element: HTMLElement | null = findElementWithFallback(elementInfo)
+    const element = findElementWithFallback(elementInfo)
 
     if (!element) {
-        // Element not found - return gracefully (error is handled by side panel)
         return { found: false, selector: elementInfo.selector }
     }
 
@@ -510,20 +505,16 @@ function highlightElementFromTimeline(elementInfo: any): { found: boolean, selec
         createOverlayElements()
     }
 
-    // Store the highlighted element
     timelineHighlightedElement = element
 
-    // Add scroll and resize listeners to update position
     window.addEventListener('scroll', updateTimelineHighlight, true)
     window.addEventListener('resize', updateTimelineHighlight)
 
-    // Show the highlight overlay
     updateHighlight(element)
 
     return { found: true }
 }
 
-// Clear timeline highlight
 function clearTimelineHighlight() {
     timelineHighlightedElement = null
     window.removeEventListener('scroll', updateTimelineHighlight, true)
@@ -531,12 +522,15 @@ function clearTimelineHighlight() {
     hideHighlight()
 }
 
+// ============================================================================
+// Exports
+// ============================================================================
+
 export {
     startInspection,
     stopInspection,
     highlightElementFromTimeline,
     clearTimelineHighlight,
-
     selectedElement,
     hoveredElement,
     isInspecting
