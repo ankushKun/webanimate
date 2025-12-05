@@ -11,7 +11,8 @@ const activeAnimations = new Map<HTMLElement, {
 const hiddenElements = new Map<HTMLElement, {
     originalDisplay: string,
     originalOpacity: string,
-    originalVisibility: string
+    originalVisibility: string,
+    originalPointerEvents: string
 }>()
 
 // Animation keyframes and classes
@@ -148,7 +149,7 @@ export function playAnimation(selector: string, animation: ElementAnimation, dir
 
     const element = document.querySelector(selector) as HTMLElement
     if (!element) {
-        console.warn('[WebAnimate] Element not found for animation:', selector)
+        // Element not found - silently return false (handled gracefully by extension)
         return false
     }
 
@@ -167,7 +168,7 @@ export function playAnimation(selector: string, animation: ElementAnimation, dir
 
     const animationClass = getAnimationClass(animation.type)
     if (!animationClass) {
-        console.warn('[WebAnimate] Unknown animation type:', animation.type)
+        // Unknown animation type - silently return false (handled gracefully by extension)
         return false
     }
 
@@ -207,7 +208,7 @@ export function stopAnimation(element: HTMLElement): void {
 export function hideElementForInAnimation(selector: string): boolean {
     const element = document.querySelector(selector) as HTMLElement
     if (!element) {
-        console.warn('[WebAnimate] Element not found for hiding:', selector)
+        // Element not found - silently return false (handled gracefully by extension)
         return false
     }
 
@@ -217,12 +218,15 @@ export function hideElementForInAnimation(selector: string): boolean {
         hiddenElements.set(element, {
             originalDisplay: computedStyle.display,
             originalOpacity: computedStyle.opacity,
-            originalVisibility: computedStyle.visibility
+            originalVisibility: computedStyle.visibility,
+            originalPointerEvents: computedStyle.pointerEvents
         })
     }
 
-    // Hide the element
-    element.style.display = 'none'
+    // Hide the element invisibly while maintaining its DOM position and space
+    element.style.opacity = '0'
+    element.style.visibility = 'hidden'
+    element.style.pointerEvents = 'none'
     return true
 }
 
@@ -230,7 +234,7 @@ export function hideElementForInAnimation(selector: string): boolean {
 export function showElement(selector: string): boolean {
     const element = document.querySelector(selector) as HTMLElement
     if (!element) {
-        console.warn('[WebAnimate] Element not found for showing:', selector)
+        // Element not found - silently return false (handled gracefully by extension)
         return false
     }
 
@@ -240,10 +244,14 @@ export function showElement(selector: string): boolean {
         element.style.display = hidden.originalDisplay
         element.style.opacity = hidden.originalOpacity
         element.style.visibility = hidden.originalVisibility
+        element.style.pointerEvents = hidden.originalPointerEvents || ''
         hiddenElements.delete(element)
     } else {
         // If not in hidden map, just ensure it's visible
         element.style.removeProperty('display')
+        element.style.removeProperty('opacity')
+        element.style.removeProperty('visibility')
+        element.style.removeProperty('pointer-events')
     }
     return true
 }
@@ -261,7 +269,9 @@ export function stopAllAnimations(): void {
 // Reset all hidden elements (re-hide elements with in animations)
 export function resetHiddenElements(): void {
     hiddenElements.forEach((hidden, element) => {
-        element.style.display = 'none'
+        element.style.opacity = '0'
+        element.style.visibility = 'hidden'
+        element.style.pointerEvents = 'none'
     })
 }
 

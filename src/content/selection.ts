@@ -372,7 +372,7 @@ function findElementWithFallback(elementInfo: any): HTMLElement | null {
             return element
         }
     } catch (error) {
-        console.warn('[WebAnimate] Error with original selector:', elementInfo.selector, error)
+        // Error with selector - silently continue to next strategy
     }
 
     // Strategy 2: Try finding by ID if available
@@ -384,7 +384,7 @@ function findElementWithFallback(elementInfo: any): HTMLElement | null {
                 return element
             }
         } catch (error) {
-            console.warn('[WebAnimate] Error finding by ID:', error)
+            // Error finding by ID - silently continue to next strategy
         }
     }
 
@@ -401,7 +401,7 @@ function findElementWithFallback(elementInfo: any): HTMLElement | null {
                 return element
             }
         } catch (error) {
-            console.warn('[WebAnimate] Error finding by data attributes:', error)
+            // Error finding by data attributes - silently continue to next strategy
         }
     }
 
@@ -427,7 +427,7 @@ function findElementWithFallback(elementInfo: any): HTMLElement | null {
                 }
             }
         } catch (error) {
-            console.warn('[WebAnimate] Error finding by position:', error)
+            // Error finding by position - silently continue to next strategy
         }
     }
 
@@ -447,7 +447,7 @@ function findElementWithFallback(elementInfo: any): HTMLElement | null {
                 }
             }
         } catch (error) {
-            console.warn('[WebAnimate] Error finding by text content:', error)
+            // Error finding by text content - silently continue to next strategy
         }
     }
 
@@ -466,7 +466,7 @@ function findElementWithFallback(elementInfo: any): HTMLElement | null {
             }
         }
     } catch (error) {
-        console.warn('[WebAnimate] Error with position-based search:', error)
+        // Error with position-based search - silently return null
     }
 
     return null
@@ -483,17 +483,7 @@ function highlightElementFromTimeline(elementInfo: any): { found: boolean, selec
     let element: HTMLElement | null = findElementWithFallback(elementInfo)
 
     if (!element) {
-        console.warn('[WebAnimate] Element not found with any strategy:', elementInfo.selector)
-        console.warn('[WebAnimate] Element info:', elementInfo)
-
-        // Try to verify selector is valid by testing it
-        try {
-            const testResult = document.querySelector(elementInfo.selector)
-            console.warn('[WebAnimate] Selector test result:', testResult)
-        } catch (selectorError) {
-            console.error('[WebAnimate] Invalid selector format:', selectorError)
-        }
-
+        // Element not found - return gracefully (error is handled by side panel)
         return { found: false, selector: elementInfo.selector }
     }
 
