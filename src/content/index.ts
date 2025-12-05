@@ -71,6 +71,13 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         case MessageType.RESET_HIDDEN_ELEMENTS:
             resetHiddenElements()
             break
+        case MessageType.GET_VIEWPORT_SIZE:
+            const viewportSize = {
+                width: document.documentElement.clientWidth,
+                height: document.documentElement.clientHeight
+            }
+            sendResponse(viewportSize)
+            break
         default:
             debug.warn('Unknown message type:', message.type)
     }

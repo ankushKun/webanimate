@@ -13,6 +13,7 @@ export enum MessageType {
     STOP_ALL_ANIMATIONS = "STOP_ALL_ANIMATIONS",
     HIDE_ELEMENT = "HIDE_ELEMENT",
     RESET_HIDDEN_ELEMENTS = "RESET_HIDDEN_ELEMENTS",
+    GET_VIEWPORT_SIZE = "GET_VIEWPORT_SIZE"
 }
 
 export type MessageTypes = typeof MessageType[keyof typeof MessageType]

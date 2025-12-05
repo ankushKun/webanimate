@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { SquareDashedMousePointer, X, ArrowRight, Magnet, Play, Pause, Video, Download } from 'lucide-react'
+import { SquareDashedMousePointer, X, ArrowRight, Magnet, Play, Pause, Video, Download, Scissors } from 'lucide-react'
 import { cn, sendMessageToTab } from '../lib/utils'
 import { debug } from '../lib/debug'
 import { ElementInfo, MessageType, HighlightElementResponse } from '../types'
@@ -561,6 +561,24 @@ function SidePanel() {
         a.click()
     }
 
+    const handleContinueEditing = async () => {
+        if (!recordedVideoUrl) return
+
+        try {
+            // Store the video URL and mime type in session storage
+            await chrome.storage.session.set({
+                editorVideoUrl: recordedVideoUrl,
+                editorVideoMimeType: recordedMimeType
+            })
+
+            // Open editor in new tab
+            const editorUrl = chrome.runtime.getURL('src/editor/index.html')
+            chrome.tabs.create({ url: editorUrl })
+        } catch (error) {
+            debug.error('Error opening editor:', error)
+        }
+    }
+
     // ========================================================================
     // Render
     // ========================================================================
@@ -635,19 +653,31 @@ function SidePanel() {
                                 className='w-full aspect-video object-contain bg-black'
                                 playsInline
                             />
-                            {/* Download Button */}
-                            <div className='p-2 bg-black/30'>
+                            {/* Action Buttons */}
+                            <div className='p-2 bg-black/30 flex gap-2'>
                                 <button
                                     onClick={handleDownload}
                                     className={cn(
-                                        'w-full flex items-center justify-center gap-2 rounded-lg bg-primary/90 px-3 py-2 text-sm font-medium',
-                                        'text-primary-foreground transition-all duration-200',
-                                        'hover:bg-primary hover:shadow-[0_0_15px_rgba(147,255,100,0.2)]',
+                                        'flex-1 flex items-center justify-center gap-2 rounded-lg bg-white/10 px-3 py-2 text-sm font-medium',
+                                        'text-white/90 transition-all duration-200 border border-white/10',
+                                        'hover:bg-white/15 hover:border-white/20',
                                         'active:scale-[0.98]'
                                     )}
                                 >
                                     <Download size={14} strokeWidth={2} />
                                     Download
+                                </button>
+                                <button
+                                    onClick={handleContinueEditing}
+                                    className={cn(
+                                        'flex-1 flex items-center justify-center gap-2 rounded-lg bg-primary/90 px-3 py-2 text-sm font-medium',
+                                        'text-primary-foreground transition-all duration-200',
+                                        'hover:bg-primary hover:shadow-[0_0_15px_rgba(147,255,100,0.2)]',
+                                        'active:scale-[0.98]'
+                                    )}
+                                >
+                                    <Scissors size={14} strokeWidth={2} />
+                                    Continue Editing
                                 </button>
                             </div>
                         </>

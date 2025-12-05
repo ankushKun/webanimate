@@ -22,6 +22,7 @@ export default defineConfig({
             input: {
                 popup: 'src/popup/index.html',
                 sidepanel: 'src/sidepanel/index.html',
+                editor: 'src/editor/index.html',
             },
         },
     },

@@ -7,6 +7,7 @@ import {
     MIN_FRAME_RATE,
     MAX_FRAME_RATE
 } from '../lib/constants'
+import { MessageType } from '../types'
 
 export interface UseRecordingOptions {
     tabId: number | undefined
@@ -31,19 +32,40 @@ export function useRecording({ tabId, onRecordingComplete }: UseRecordingOptions
     const recordedChunksRef = useRef<Blob[]>([])
 
     const startRecording = useCallback((): Promise<boolean> => {
-        return new Promise((resolve) => {
+        return new Promise(async (resolve) => {
             if (!tabId) {
                 resolve(false)
                 return
             }
 
             try {
+                // Get the tab's viewport size from the content script
+                let tabWidth = 1920
+                let tabHeight = 1080
+
+                try {
+                    const response = await chrome.tabs.sendMessage(tabId, {
+                        message: { type: MessageType.GET_VIEWPORT_SIZE }
+                    })
+                    if (response?.width && response?.height) {
+                        tabWidth = response.width
+                        tabHeight = response.height
+                        debug.log('Got viewport size:', tabWidth, 'x', tabHeight)
+                    }
+                } catch (e) {
+                    debug.log('Could not get viewport size, using defaults')
+                }
+
                 chrome.tabCapture.capture(
                     {
                         audio: false,
                         video: true,
                         videoConstraints: {
                             mandatory: {
+                                minWidth: tabWidth * 2,
+                                maxWidth: tabWidth * 4,
+                                minHeight: tabHeight * 2,
+                                maxHeight: tabHeight * 4,
                                 minFrameRate: MIN_FRAME_RATE,
                                 maxFrameRate: MAX_FRAME_RATE
                             }
