@@ -78,51 +78,51 @@ const animationStyles = `
 }
 
 .webanimate-fade-in {
-    animation: webanimate-fade-in var(--webanimate-duration, 0.3s) ease-out forwards;
+    animation: webanimate-fade-in var(--webanimate-duration, 0.5s) ease-out forwards;
 }
 
 .webanimate-fade-out {
-    animation: webanimate-fade-out var(--webanimate-duration, 0.3s) ease-out forwards;
+    animation: webanimate-fade-out var(--webanimate-duration, 0.5s) ease-out forwards;
 }
 
 .webanimate-slide-in-left {
-    animation: webanimate-slide-in-left var(--webanimate-duration, 0.3s) ease-out forwards;
+    animation: webanimate-slide-in-left var(--webanimate-duration, 0.5s) ease-out forwards;
 }
 
 .webanimate-slide-out-left {
-    animation: webanimate-slide-out-left var(--webanimate-duration, 0.3s) ease-out forwards;
+    animation: webanimate-slide-out-left var(--webanimate-duration, 0.5s) ease-out forwards;
 }
 
 .webanimate-slide-in-right {
-    animation: webanimate-slide-in-right var(--webanimate-duration, 0.3s) ease-out forwards;
+    animation: webanimate-slide-in-right var(--webanimate-duration, 0.5s) ease-out forwards;
 }
 
 .webanimate-slide-out-right {
-    animation: webanimate-slide-out-right var(--webanimate-duration, 0.3s) ease-out forwards;
+    animation: webanimate-slide-out-right var(--webanimate-duration, 0.5s) ease-out forwards;
 }
 
 .webanimate-slide-in-up {
-    animation: webanimate-slide-in-up var(--webanimate-duration, 0.3s) ease-out forwards;
+    animation: webanimate-slide-in-up var(--webanimate-duration, 0.5s) ease-out forwards;
 }
 
 .webanimate-slide-out-up {
-    animation: webanimate-slide-out-up var(--webanimate-duration, 0.3s) ease-out forwards;
+    animation: webanimate-slide-out-up var(--webanimate-duration, 0.5s) ease-out forwards;
 }
 
 .webanimate-slide-in-down {
-    animation: webanimate-slide-in-down var(--webanimate-duration, 0.3s) ease-out forwards;
+    animation: webanimate-slide-in-down var(--webanimate-duration, 0.5s) ease-out forwards;
 }
 
 .webanimate-slide-out-down {
-    animation: webanimate-slide-out-down var(--webanimate-duration, 0.3s) ease-out forwards;
+    animation: webanimate-slide-out-down var(--webanimate-duration, 0.5s) ease-out forwards;
 }
 
 .webanimate-scale-in {
-    animation: webanimate-scale-in var(--webanimate-duration, 0.3s) ease-out forwards;
+    animation: webanimate-scale-in var(--webanimate-duration, 0.5s) ease-out forwards;
 }
 
 .webanimate-scale-out {
-    animation: webanimate-scale-out var(--webanimate-duration, 0.3s) ease-out forwards;
+    animation: webanimate-scale-out var(--webanimate-duration, 0.5s) ease-out forwards;
 }
 `
 
@@ -183,6 +183,24 @@ export function playAnimation(selector: string, animation: ElementAnimation, dir
         // Clean up after animation completes
         element.classList.remove(animationClass)
         activeAnimations.delete(element)
+
+        // If this was an out animation, hide the element after it completes
+        if (direction === 'out') {
+            // Store original styles if not already stored
+            if (!hiddenElements.has(element)) {
+                const computedStyle = window.getComputedStyle(element)
+                hiddenElements.set(element, {
+                    originalDisplay: computedStyle.display,
+                    originalOpacity: computedStyle.opacity,
+                    originalVisibility: computedStyle.visibility,
+                    originalPointerEvents: computedStyle.pointerEvents
+                })
+            }
+            // Hide the element
+            element.style.opacity = '0'
+            element.style.visibility = 'hidden'
+            element.style.pointerEvents = 'none'
+        }
     }, animation.duration * 1000)
 
     activeAnimations.set(element, {

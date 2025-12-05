@@ -5,7 +5,7 @@ import { ElementInfo, MessageHandlerInput, MessageType, HighlightElementResponse
 import { useTab } from '../hooks/use-tab'
 import { Timeline, TimelineAction, TimelineRow, TimelineState } from "@xzdarcy/react-timeline-editor"
 import { nanoid } from "nanoid"
-import { IconButton, Card, Label, InputGroup, NumberInput, Select } from './components'
+import { IconButton, Card, Label, InputGroup, NumberInput, Select } from '../components/ui'
 
 function SidePanel() {
     const [isInspecting, setIsInspecting] = useState(false)
@@ -20,7 +20,7 @@ function SidePanel() {
     const timelineRef = useRef<TimelineState>(null)
     const timelineContainerRef = useRef<HTMLDivElement>(null)
     const [isPlaying, setIsPlaying] = useState(false)
-    const [animationStates, setAnimationStates] = useState<Record<string, { inPlayed: boolean, outPlayed: boolean }>>({})
+    const animationStatesRef = useRef<Record<string, { inPlayed: boolean, outPlayed: boolean }>>({})
     const { tabId, tabName, tabActive } = useTab()
     const [recordEnabled, setRecordEnabled] = useState(false)
     const [isRecording, setIsRecording] = useState(false)
@@ -57,6 +57,17 @@ function SidePanel() {
             document.removeEventListener('visibilitychange', handleVisibilityChange)
         }
     }, [tabId])
+
+
+    // Reset hidden elements when recording completes and video is shown in sidebar
+    useEffect(() => {
+        if (recordedVideoUrl && tabId) {
+            // Small delay to ensure video element has rendered in the sidebar
+            setTimeout(() => {
+                sendMessageToTab(tabId, { type: MessageType.RESET_HIDDEN_ELEMENTS })
+            }, 100)
+        }
+    }, [recordedVideoUrl, tabId])
 
     useEffect(() => {
         if (!tabId) return // Guard against undefined tabId
@@ -114,10 +125,10 @@ function SidePanel() {
                     elementInfo.id = elementInfo.id || id
                     // Initialize default animation values if not present
                     if (!elementInfo.inAnimation) {
-                        elementInfo.inAnimation = { type: 'none', duration: 0.3 }
+                        elementInfo.inAnimation = { type: 'none', duration: 0.5 }
                     }
                     if (!elementInfo.outAnimation) {
-                        elementInfo.outAnimation = { type: 'none', duration: 0.3 }
+                        elementInfo.outAnimation = { type: 'none', duration: 0.5 }
                     }
                     // Note: Don't hide elements immediately - only hide during playback
                     // This allows users to see and interact with elements when editing
@@ -180,7 +191,7 @@ function SidePanel() {
                 // Calculate the offset from left edge to keep cursor visible
                 // This is the distance from the left edge where we want the cursor to be positioned
                 const containerWidth = timelineContainerRef.current.clientWidth || 800
-                const autoScrollFrom = Math.min(containerWidth * 0.6, 500) // 30% of container or 500px max
+                const autoScrollFrom = Math.min(containerWidth * 0.6, 500) // 60% of container or 500px max
 
                 // Calculate scroll position following the example formula:
                 // left = time * (scaleWidth / scale) + startLeft - autoScrollFrom
@@ -221,10 +232,14 @@ function SidePanel() {
             // Check all actions in order
             allActions.forEach(({ start, end, id: actionId, element }) => {
                 const stateKey = actionId
-                const currentState = animationStates[stateKey] || { inPlayed: false, outPlayed: false }
+                const currentState = animationStatesRef.current[stateKey] || { inPlayed: false, outPlayed: false }
 
                 // Trigger in animation at start time
                 if (time >= start && time < start + 0.15 && !currentState.inPlayed) {
+                    // Mark as "in played" so out animation can trigger later
+                    animationStatesRef.current[stateKey] = { inPlayed: true, outPlayed: false }
+
+                    // Play the in animation if one is set
                     if (element.inAnimation && element.inAnimation.type !== 'none') {
                         sendMessageToTab(tabId, {
                             type: MessageType.PLAY_ANIMATION,
@@ -234,15 +249,18 @@ function SidePanel() {
                                 direction: 'in'
                             }
                         })
-                        setAnimationStates(prev => ({
-                            ...prev,
-                            [stateKey]: { inPlayed: true, outPlayed: false }
-                        }))
                     }
                 }
 
-                // Trigger out animation at end time
-                if (time >= end && time < end + 0.15 && currentState.inPlayed && !currentState.outPlayed) {
+                // Trigger out animation before end time (so it finishes when action ends)
+                const outAnimationDuration = element.outAnimation?.duration || 0
+                const outAnimationStart = end - outAnimationDuration
+
+                if (time >= outAnimationStart && time < outAnimationStart + 0.15 && currentState.inPlayed && !currentState.outPlayed) {
+                    // Mark as "out played"
+                    animationStatesRef.current[stateKey] = { inPlayed: true, outPlayed: true }
+
+                    // Play the out animation if one is set
                     if (element.outAnimation && element.outAnimation.type !== 'none') {
                         sendMessageToTab(tabId, {
                             type: MessageType.PLAY_ANIMATION,
@@ -252,10 +270,6 @@ function SidePanel() {
                                 direction: 'out'
                             }
                         })
-                        setAnimationStates(prev => ({
-                            ...prev,
-                            [stateKey]: { inPlayed: true, outPlayed: true }
-                        }))
                     }
                 }
             })
@@ -265,29 +279,44 @@ function SidePanel() {
         const handlePause = () => {
             if (tabId) {
                 sendMessageToTab(tabId, { type: MessageType.STOP_ALL_ANIMATIONS })
-                // Re-hide all elements with in animations when pausing
-                sendMessageToTab(tabId, { type: MessageType.RESET_HIDDEN_ELEMENTS })
-            }
-            // Stop recording if active
-            if (isRecording) {
-                stopRecording()
+                // Only reset hidden elements if NOT recording
+                // When recording, reset happens after video is ready in useEffect
+                if (!recordEnabled) {
+                    sendMessageToTab(tabId, { type: MessageType.RESET_HIDDEN_ELEMENTS })
+                }
             }
         }
 
         // Listen to ended event to reset states
+        // Note: Recording stop is handled by the scheduled timeout in handlePlayPause
         const handleEnded = () => {
-            setAnimationStates({})
-            // Re-hide all elements with in animations when playback ends
-            if (tabId) {
-                sendMessageToTab(tabId, { type: MessageType.RESET_HIDDEN_ELEMENTS })
+            // Calculate the longest out animation duration for resetting hidden elements
+            let maxOutAnimationDuration = 0
+            rows.forEach(row => {
+                row.actions.forEach(action => {
+                    const elementId = action.id.replace('action-', '')
+                    const element = elements[elementId]
+                    if (element?.outAnimation && element.outAnimation.type !== 'none') {
+                        maxOutAnimationDuration = Math.max(maxOutAnimationDuration, element.outAnimation.duration || 0)
+                    }
+                })
+            })
+
+            // Reset states immediately
+            animationStatesRef.current = {}
+
+            // Re-hide all elements with in animations after out animations complete
+            // Only do this if NOT recording - when recording, reset happens after video is ready in onstop
+            if (tabId && !recordEnabled) {
+                const resetDelay = (maxOutAnimationDuration * 1000) + 200
+                setTimeout(() => {
+                    sendMessageToTab(tabId, { type: MessageType.RESET_HIDDEN_ELEMENTS })
+                }, resetDelay)
             }
+
             // Reset timeline cursor to start when playback ends
             if (timelineRef.current) {
                 timelineRef.current.setTime(0)
-            }
-            // Stop recording if active
-            if (isRecording) {
-                stopRecording()
             }
         }
 
@@ -310,112 +339,107 @@ function SidePanel() {
             listener.off('play', () => { })
             listener.off('ended', handleEnded)
         }
-    }, [tabId, rows, elements, animationStates, isRecording])
+    }, [tabId, rows, elements, recordEnabled])
 
-    const startRecording = async () => {
-        if (!tabId) return
+    const startRecording = (): Promise<boolean> => {
+        return new Promise((resolve) => {
+            if (!tabId) {
+                resolve(false)
+                return
+            }
 
-        try {
-            // Get the media stream for the tab using tabCapture
-            // Use simplest configuration to capture exact tab dimensions without black borders
-            chrome.tabCapture.capture(
-                {
-                    audio: false,
-                    video: true
-                },
-                (stream) => {
-                    if (!stream) {
-                        console.error('[WebAnimate] Failed to capture tab stream')
-                        setIsRecording(false)
-                        return
+            try {
+                // Get the media stream for the tab using tabCapture
+                // Use 60 FPS for smooth animations
+                chrome.tabCapture.capture(
+                    {
+                        audio: false,
+                        video: true,
+                        videoConstraints: {
+                            mandatory: {
+                                minFrameRate: 60,
+                                maxFrameRate: 120
+                            }
+                        }
+                    },
+                    (stream) => {
+                        if (!stream) {
+                            console.error('[WebAnimate] Failed to capture tab stream')
+                            setIsRecording(false)
+                            resolve(false)
+                            return
+                        }
+
+                        // Log the actual video track settings to debug dimensions
+                        const videoTrack = stream.getVideoTracks()[0]
+                        if (videoTrack) {
+                            const settings = videoTrack.getSettings()
+                            console.log('[WebAnimate] Video track settings:', {
+                                width: settings.width,
+                                height: settings.height,
+                                frameRate: settings.frameRate,
+                                aspectRatio: settings.aspectRatio
+                            })
+                        }
+
+                        // Initialize MediaRecorder with WebM VP9 - best quality and efficiency
+                        recordedChunksRef.current = []
+
+                        let options: MediaRecorderOptions
+                        let mimeType = 'video/webm'
+
+                        // Use VP9 codec for best quality-to-size ratio
+                        if (MediaRecorder.isTypeSupported('video/webm;codecs=vp9')) {
+                            mimeType = 'video/webm'
+                            options = {
+                                mimeType: 'video/webm;codecs=vp9',
+                                videoBitsPerSecond: 100000000 // 100 Mbps for near-lossless quality
+                            }
+                        } else {
+                            // Fallback to default WebM
+                            mimeType = 'video/webm'
+                            options = { videoBitsPerSecond: 100000000 }
+                        }
+
+                        console.log('[WebAnimate] Recording with WebM VP9 at 100 Mbps')
+                        const mediaRecorder = new MediaRecorder(stream, options)
+
+                        // Store the mime type for download
+                        setRecordedMimeType(mimeType)
+
+                        mediaRecorder.ondataavailable = (event) => {
+                            if (event.data.size > 0) {
+                                recordedChunksRef.current.push(event.data)
+                            }
+                        }
+
+                        mediaRecorder.onstop = () => {
+                            // Create video blob and URL with the recorded mime type
+                            const blob = new Blob(recordedChunksRef.current, { type: mimeType })
+                            const url = URL.createObjectURL(blob)
+                            setRecordedVideoUrl(url)
+
+                            // Stop all tracks
+                            stream.getTracks().forEach(track => track.stop())
+                        }
+
+                        // Request data in smaller chunks for better quality
+                        mediaRecorder.start(50) // Collect data every 50ms
+                        mediaRecorderRef.current = mediaRecorder
+                        setIsRecording(true)
+
+                        // Wait a bit to ensure recording has actually started and first frames are captured
+                        setTimeout(() => {
+                            resolve(true)
+                        }, 200)
                     }
-
-                    // Log the actual video track settings to debug dimensions
-                    const videoTrack = stream.getVideoTracks()[0]
-                    if (videoTrack) {
-                        const settings = videoTrack.getSettings()
-                        console.log('[WebAnimate] Video track settings:', {
-                            width: settings.width,
-                            height: settings.height,
-                            frameRate: settings.frameRate,
-                            aspectRatio: settings.aspectRatio
-                        })
-                    }
-
-                    // Initialize MediaRecorder with near-lossless quality settings
-                    recordedChunksRef.current = []
-
-                    // Try different codecs in order of preference
-                    // Using extremely high bitrate (100 Mbps) for minimal compression
-                    let options: MediaRecorderOptions
-                    let mimeType = 'video/webm'
-
-                    if (MediaRecorder.isTypeSupported('video/mp4')) {
-                        // Prefer MP4 if supported
-                        mimeType = 'video/mp4'
-                        options = {
-                            mimeType: 'video/mp4',
-                            videoBitsPerSecond: 100000000 // 100 Mbps - near-lossless quality
-                        }
-                    } else if (MediaRecorder.isTypeSupported('video/x-matroska;codecs=avc1')) {
-                        // Try Matroska with H.264
-                        mimeType = 'video/x-matroska;codecs=avc1'
-                        options = {
-                            mimeType: 'video/x-matroska;codecs=avc1',
-                            videoBitsPerSecond: 100000000
-                        }
-                    } else if (MediaRecorder.isTypeSupported('video/webm;codecs=vp9')) {
-                        // VP9 in WebM with near-lossless quality
-                        mimeType = 'video/webm'
-                        options = {
-                            mimeType: 'video/webm;codecs=vp9',
-                            videoBitsPerSecond: 100000000 // 100 Mbps - near-lossless quality
-                        }
-                    } else if (MediaRecorder.isTypeSupported('video/webm;codecs=h264')) {
-                        mimeType = 'video/webm'
-                        options = {
-                            mimeType: 'video/webm;codecs=h264',
-                            videoBitsPerSecond: 100000000
-                        }
-                    } else {
-                        mimeType = 'video/webm'
-                        options = {
-                            videoBitsPerSecond: 100000000
-                        }
-                    }
-
-                    console.log('[WebAnimate] Recording with format:', mimeType, 'at 100 Mbps')
-                    const mediaRecorder = new MediaRecorder(stream, options)
-
-                    // Store the mime type for download
-                    setRecordedMimeType(mimeType)
-
-                    mediaRecorder.ondataavailable = (event) => {
-                        if (event.data.size > 0) {
-                            recordedChunksRef.current.push(event.data)
-                        }
-                    }
-
-                    mediaRecorder.onstop = () => {
-                        // Create video blob and URL with the recorded mime type
-                        const blob = new Blob(recordedChunksRef.current, { type: mimeType })
-                        const url = URL.createObjectURL(blob)
-                        setRecordedVideoUrl(url)
-
-                        // Stop all tracks
-                        stream.getTracks().forEach(track => track.stop())
-                    }
-
-                    // Request data in smaller chunks for better quality
-                    mediaRecorder.start(100) // Collect data every 100ms
-                    mediaRecorderRef.current = mediaRecorder
-                    setIsRecording(true)
-                }
-            )
-        } catch (error) {
-            console.error('[WebAnimate] Error starting recording:', error)
-            setIsRecording(false)
-        }
+                )
+            } catch (error) {
+                console.error('[WebAnimate] Error starting recording:', error)
+                setIsRecording(false)
+                resolve(false)
+            }
+        })
     }
 
     const stopRecording = () => {
@@ -426,7 +450,7 @@ function SidePanel() {
         }
     }
 
-    const handlePlayPause = () => {
+    const handlePlayPause = async () => {
         if (!timelineRef.current || !tabId) return
 
         const timeline = timelineRef.current
@@ -452,23 +476,34 @@ function SidePanel() {
                 })
             })
 
-            // Reset to start if at the end
+            // Calculate when the furthest action ends (in seconds)
             const allActions = rows.flatMap(row => row.actions)
             const maxEnd = allActions.length > 0 ? Math.max(...allActions.map(a => a.end)) : 0
             const currentTime = timeline.getTime()
 
             if (maxEnd > 0 && currentTime >= maxEnd) {
                 timeline.setTime(0)
-                setAnimationStates({})
-                // Re-hide all elements with in animations when resetting
-                sendMessageToTab(tabId, { type: MessageType.RESET_HIDDEN_ELEMENTS })
+                animationStatesRef.current = {}
+                // Only reset if not about to start recording
+                if (!recordEnabled) {
+                    sendMessageToTab(tabId, { type: MessageType.RESET_HIDDEN_ELEMENTS })
+                }
             }
 
             // Start recording if enabled
             if (recordEnabled && !isRecording) {
-                startRecording()
+                const recordingStarted = await startRecording()
+                if (recordingStarted && maxEnd > 0) {
+                    // Stop recording after maxEnd seconds + 1 second buffer for animations to complete
+                    const recordingDurationMs = (maxEnd * 1000) + 100
+                    console.log(`[WebAnimate] Recording will stop in ${recordingDurationMs}ms (${maxEnd}s)`)
+                    setTimeout(() => {
+                        stopRecording()
+                    }, recordingDurationMs)
+                }
             }
 
+            // Start playing the timeline
             timeline.play({ autoEnd: true })
         }
     }
@@ -476,6 +511,13 @@ function SidePanel() {
     const handleInspectToggle = () => {
         if (!tabId) return
         const newState = !isInspecting
+
+        // Clear any existing highlights when starting inspect mode
+        if (newState) {
+            sendMessageToTab(tabId, { type: MessageType.CLEAR_HIGHLIGHT })
+            setSelectedElement(null)
+        }
+
         setIsInspecting(newState)
         sendMessageToTab(tabId, { type: MessageType.INSPECT_ELEMENT, payload: { start: newState } })
     }
@@ -611,7 +653,11 @@ function SidePanel() {
                 </div>
             </div>
 
-            <div ref={timelineContainerRef} className="glass rounded-xl overflow-hidden border border-white/5 shadow-inner bg-black/20">
+            <div
+                ref={timelineContainerRef}
+                className="glass rounded-xl w-full overflow-hidden border border-white/5 shadow-inner bg-black/20"
+                onClick={() => setSelectedElement(null)}
+            >
                 <Timeline
                     ref={timelineRef}
                     editorData={rows}
@@ -625,6 +671,7 @@ function SidePanel() {
                     // scaleWidth={20}
                     // startLeft={100}
                     onClickActionOnly={(e, { action }) => {
+                        if (e && e.stopPropagation) e.stopPropagation()
                         // Only called when clicking (not dragging), so safe to select
                         const elementId = action.id.replace('action-', '')
                         const element = elements[elementId]
@@ -636,8 +683,13 @@ function SidePanel() {
                             }
                         }
                     }}
+                    onClickRow={(e, { row }) => {
+                        // deselect element
+                        setSelectedElement(null)
+                    }}
                     style={{
                         maxWidth: '100%',
+                        minWidth: '100%',
                         height: '150px',
                         borderRadius: '7px',
                     }}
@@ -646,41 +698,65 @@ function SidePanel() {
                 />
             </div>
 
-            {/* Download button for recorded video */}
+            {/* Video preview for recorded video */}
             {recordedVideoUrl && (
-                <div className='mt-4 p-4 bg-card border border-border rounded-lg'>
-                    <div className='flex items-center justify-between gap-3'>
-                        <div className='text-sm font-medium text-foreground'>
-                            Recording complete!
+                <div className='mt-4 p-4 bg-card border border-border rounded-xl space-y-3 animate-in'>
+                    <div className='flex items-center justify-between'>
+                        <div className='flex items-center gap-2'>
+                            <div className='w-2 h-2 rounded-full bg-green-500 animate-pulse' />
+                            <span className='text-sm font-medium text-foreground'>Recording Complete</span>
                         </div>
-                        <button
+                        <IconButton
                             onClick={() => {
-                                // Determine file extension from mime type
-                                let extension = 'webm'
-                                if (recordedMimeType.includes('mp4')) {
-                                    extension = 'mp4'
-                                } else if (recordedMimeType.includes('matroska')) {
-                                    extension = 'mkv'
-                                } else if (recordedMimeType.includes('webm')) {
-                                    extension = 'webm'
-                                }
-
-                                const a = document.createElement('a')
-                                a.href = recordedVideoUrl
-                                a.download = `webanimate-${new Date().getTime()}.${extension}`
-                                a.click()
+                                URL.revokeObjectURL(recordedVideoUrl)
+                                setRecordedVideoUrl(null)
                             }}
-                            className={cn(
-                                'flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium',
-                                'text-primary-foreground transition-all duration-200',
-                                'hover:bg-primary/90 hover:shadow-[0_0_20px_rgba(147,255,100,0.3)]',
-                                'active:scale-95'
-                            )}
-                        >
-                            <Download size={16} strokeWidth={2} />
-                            Download Video
-                        </button>
+                            icon={X}
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 w-6"
+                            tooltip="Dismiss"
+                        />
                     </div>
+
+                    {/* Video Preview */}
+                    <div className='rounded-lg overflow-hidden border border-border/50 bg-black'>
+                        <video
+                            src={recordedVideoUrl}
+                            controls
+                            className='w-full max-h-[200px] object-contain'
+                            playsInline
+                        />
+                    </div>
+
+                    {/* Download Button */}
+                    <button
+                        onClick={() => {
+                            // Determine file extension from mime type
+                            let extension = 'webm'
+                            if (recordedMimeType.includes('mp4')) {
+                                extension = 'mp4'
+                            } else if (recordedMimeType.includes('matroska')) {
+                                extension = 'mkv'
+                            } else if (recordedMimeType.includes('webm')) {
+                                extension = 'webm'
+                            }
+
+                            const a = document.createElement('a')
+                            a.href = recordedVideoUrl
+                            a.download = `webanimate-${new Date().getTime()}.${extension}`
+                            a.click()
+                        }}
+                        className={cn(
+                            'w-full flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium',
+                            'text-primary-foreground transition-all duration-200',
+                            'hover:bg-primary/90 hover:shadow-[0_0_20px_rgba(147,255,100,0.3)]',
+                            'active:scale-[0.98]'
+                        )}
+                    >
+                        <Download size={16} strokeWidth={2} />
+                        Download Video
+                    </button>
                 </div>
             )}
 
@@ -914,7 +990,7 @@ const ElementDetailsPanel = (props: {
                             value={currentElement.inAnimation?.type || 'none'}
                             onChange={(e) => updateElementAnimation('inAnimation', {
                                 type: e.target.value,
-                                duration: currentElement.inAnimation?.duration || 0.3
+                                duration: currentElement.inAnimation?.duration || 0.5
                             })}
                             icon={Layers}
                         >
@@ -929,7 +1005,7 @@ const ElementDetailsPanel = (props: {
                         <div className='w-24'>
                             <NumberInput
                                 placeholder='Duration'
-                                value={currentElement.inAnimation?.duration || 0.3}
+                                value={currentElement.inAnimation?.duration || 0.5}
                                 onChange={(e) => updateElementAnimation('inAnimation', {
                                     type: currentElement.inAnimation?.type || 'none',
                                     duration: parseFloat(e.target.value) || 0
@@ -950,7 +1026,7 @@ const ElementDetailsPanel = (props: {
                             value={currentElement.outAnimation?.type || 'none'}
                             onChange={(e) => updateElementAnimation('outAnimation', {
                                 type: e.target.value,
-                                duration: currentElement.outAnimation?.duration || 0.3
+                                duration: currentElement.outAnimation?.duration || 0.5
                             })}
                             icon={Layers}
                         >
@@ -965,7 +1041,7 @@ const ElementDetailsPanel = (props: {
                         <div className='w-24'>
                             <NumberInput
                                 placeholder='Duration'
-                                value={currentElement.outAnimation?.duration || 0.3}
+                                value={currentElement.outAnimation?.duration || 0.5}
                                 onChange={(e) => updateElementAnimation('outAnimation', {
                                     type: currentElement.outAnimation?.type || 'none',
                                     duration: parseFloat(e.target.value) || 0
