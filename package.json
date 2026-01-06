@@ -6,6 +6,7 @@
     "scripts": {
         "dev": "vite build --watch --mode development",
         "build": "tsc && vite build",
+        "package": "npm run build && cd dist && zip -r ../webanimate.zip . -x '*.DS_Store' -x '.vite/*' && cd .. && echo 'Extension packaged as webanimate.zip'",
         "preview": "vite preview",
         "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0"
     },
