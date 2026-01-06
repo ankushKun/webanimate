@@ -4,7 +4,7 @@ A Chrome extension for creating and recording web animations.
 
 It allows you to inspect elements on web pages, apply animations, and record them using a timeline-based editor. Built with React, PixiJS, and FFmpeg for video processing.
 
-https://github.com/ankushKun/webanimate/raw/refs/heads/main/media/rec.mp4
+https://github.com/user-attachments/assets/520cded8-32e8-475a-84b4-69ceef17727d
 
 - Element inspection and selection
 - Timeline-based animation editor
