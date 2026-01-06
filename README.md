@@ -13,10 +13,11 @@ https://github.com/user-attachments/assets/520cded8-32e8-475a-84b4-69ceef17727d
 
 ## Installation
 
-1. Build the extension using `npm run build`
+1. Download latest [`webanimate.zip`](https://github.com/ankushKun/webanimate/releases) or build the extension using `npm run build`
+   > If you downloaded the zip, extract the contents into a folder somewhere you wont delete it. 
 2. Open Chrome and navigate to `chrome://extensions`
 3. Enable "Developer mode"
-4. Click "Load unpacked" and select the `dist` folder
+4. Click "Load unpacked" and select the unpacked folder or select `dist` if you built it yourself
 
 ## Usage
 
