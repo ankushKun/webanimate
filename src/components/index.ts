@@ -16,3 +16,6 @@ export type { SelectProps } from './select'
 
 export { Card } from './card'
 export type { CardProps } from './card'
+
+export { PixiVideoPreview } from './pixi-video-preview'
+export type { PixiVideoPreviewRef, PixiVideoPreviewProps } from './pixi-video-preview'

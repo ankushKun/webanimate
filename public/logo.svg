@@ -1,0 +1,19 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Browser window -->
+  <rect x="2" y="2" width="508" height="508" rx="20" fill="#2b2b35" stroke="#505060" stroke-width="4"/>
+  
+  <!-- Browser header bar -->
+  <rect x="2" y="2" width="508" height="120" rx="20" fill="#35353f"/>
+  <rect x="2" y="106" width="508" height="16" fill="#35353f"/>
+  
+  <!-- Browser dots (much larger) -->
+  <circle cx="50" cy="62" r="20" fill="#ff5f56"/>
+  <circle cx="100" cy="62" r="20" fill="#ffbd2e"/>
+  <circle cx="150" cy="62" r="20" fill="#27c93f"/>
+  
+  <!-- Play button circle (centered) -->
+  <circle cx="256" cy="330" r="110" fill="#a8e063"/>
+  
+  <!-- Play triangle -->
+  <path d="M 230 275 L 230 385 L 310 330 Z" fill="#2b2b35"/>
+</svg>

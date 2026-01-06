@@ -15,6 +15,7 @@
         "@tailwindcss/vite": "^4.1.17",
         "@xzdarcy/react-timeline-editor": "^0.1.9",
         "lucide-react": "^0.555.0",
+        "pixi.js": "^8.14.3",
         "react": "^18.2.0",
         "react-dom": "^18.2.0",
         "tailwind-merge": "^3.4.0",

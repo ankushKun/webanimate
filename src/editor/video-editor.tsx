@@ -3,6 +3,7 @@ import { Play, Pause, Download, Scissors, AlertCircle, Loader2, Image as ImageIc
 import { cn } from '../lib/utils'
 import { useFfmpeg } from '../hooks/use-ffmpeg'
 import { saveVideo, getVideo } from '../lib/video-storage'
+import { PixiVideoPreview, PixiVideoPreviewRef } from '../components/pixi-video-preview'
 
 function VideoEditor() {
     const [videoUrl, setVideoUrl] = useState<string | null>(null)
@@ -16,12 +17,15 @@ function VideoEditor() {
     const [trimEnd, setTrimEnd] = useState(0)
     const [backgroundImage, setBackgroundImage] = useState<string | null>(null)
     const [backgroundBlob, setBackgroundBlob] = useState<Blob | null>(null)
-    const [padding, setPadding] = useState(64)
+    const [padding, setPadding] = useState(26)
+    const [cornerRadius, setCornerRadius] = useState(16)
+    const [usePixiExport, setUsePixiExport] = useState(true) // Use PixiJS for 1:1 export
     const videoRef = useRef<HTMLVideoElement>(null)
+    const pixiPreviewRef = useRef<PixiVideoPreviewRef>(null)
     const fileInputRef = useRef<HTMLInputElement>(null)
 
     // FFmpeg hook
-    const { loaded: ffmpegLoaded, loading: ffmpegLoading, load: loadFfmpeg, trimVideo, exportWithBackground, isProcessing, progress } = useFfmpeg()
+    const { loaded: ffmpegLoaded, loading: ffmpegLoading, load: loadFfmpeg, trimVideo, exportWithBackground, encodeFrames, isProcessing, progress } = useFfmpeg()
 
     // Get video URL from chrome.storage.session on mount or load from IndexedDB
     useEffect(() => {
@@ -168,10 +172,48 @@ function VideoEditor() {
 
         // If we have a background image, export with background
         if (backgroundBlob && ffmpegLoaded && duration > 0) {
+
+            // Use PixiJS frame-by-frame export for exact 1:1 matching
+            if (usePixiExport && pixiPreviewRef.current) {
+                const fps = 60 // Use 60fps for smooth video playback
+                const dimensions = pixiPreviewRef.current.getOutputDimensions()
+
+                if (dimensions) {
+                    // Extract frames from PixiJS
+                    const frames = await pixiPreviewRef.current.exportFrames(fps)
+
+                    if (frames.length > 0) {
+                        // Encode frames with FFmpeg
+                        const exportedBlob = await encodeFrames(
+                            frames,
+                            fps,
+                            dimensions.width,
+                            dimensions.height,
+                            videoBlob // Pass original video for audio
+                        )
+
+                        if (exportedBlob) {
+                            const exportedUrl = URL.createObjectURL(exportedBlob)
+                            const a = document.createElement('a')
+                            a.href = exportedUrl
+                            a.download = `webanimate-${Date.now()}.webm`
+                            a.click()
+                            URL.revokeObjectURL(exportedUrl)
+                        }
+                        return
+                    }
+                }
+            }
+
+            // Fallback to FFmpeg-based export (may have slight visual differences)
+            const previewVideoWidth = videoRef.current?.clientWidth || 800
+
             const exportedBlob = await exportWithBackground(
                 videoBlob,
                 backgroundBlob,
                 padding,
+                cornerRadius,
+                previewVideoWidth,
                 videoMimeType,
                 duration
             )
@@ -352,6 +394,27 @@ function VideoEditor() {
                                             [&::-webkit-slider-thumb]:hover:bg-white"
                                     />
                                 </div>
+
+                                <div>
+                                    <div className="flex items-center justify-between mb-2">
+                                        <label className="text-xs text-white/60">Corner Radius</label>
+                                        <span className="text-xs font-mono text-white/40">{cornerRadius}px</span>
+                                    </div>
+                                    <input
+                                        type="range"
+                                        min={0}
+                                        max={64}
+                                        value={cornerRadius}
+                                        onChange={(e) => setCornerRadius(parseInt(e.target.value))}
+                                        className="w-full h-1.5 bg-white/10 rounded-full appearance-none cursor-pointer
+                                            [&::-webkit-slider-thumb]:appearance-none
+                                            [&::-webkit-slider-thumb]:w-3
+                                            [&::-webkit-slider-thumb]:h-3
+                                            [&::-webkit-slider-thumb]:rounded-full
+                                            [&::-webkit-slider-thumb]:bg-white/80
+                                            [&::-webkit-slider-thumb]:hover:bg-white"
+                                    />
+                                </div>
                             </div>
                         )}
                         <input
@@ -382,30 +445,49 @@ function VideoEditor() {
                                 aspectRatio: '16/9',
                             }}
                         >
-                            {/* Background Layer */}
-                            {backgroundImage && (
-                                <img
-                                    src={backgroundImage}
-                                    className="absolute inset-0 w-full h-full object-cover"
-                                    alt=""
+                            {/* PixiJS Preview - used when background is enabled for 1:1 export matching */}
+                            {backgroundImage && videoUrl && usePixiExport ? (
+                                <PixiVideoPreview
+                                    ref={pixiPreviewRef}
+                                    videoUrl={videoUrl}
+                                    backgroundUrl={backgroundImage}
+                                    padding={padding}
+                                    cornerRadius={cornerRadius}
+                                    isPlaying={isPlaying}
+                                    onTimeUpdate={(time) => setCurrentTime(time)}
+                                    onDurationChange={(dur) => setDuration(dur)}
+                                    onEnded={() => setIsPlaying(false)}
+                                    className="absolute inset-0"
                                 />
-                            )}
+                            ) : (
+                                <>
+                                    {/* Background Layer (fallback mode) */}
+                                    {backgroundImage && (
+                                        <img
+                                            src={backgroundImage}
+                                            className="absolute inset-0 w-full h-full object-cover"
+                                            alt=""
+                                        />
+                                    )}
 
-                            {/* Video Layer */}
-                            {videoUrl && (
-                                <div
-                                    className="absolute inset-0 flex items-center justify-center"
-                                    style={{
-                                        padding: backgroundImage ? `${padding}px` : 0
-                                    }}
-                                >
-                                    <video
-                                        ref={videoRef}
-                                        src={videoUrl}
-                                        className="max-w-full max-h-full object-contain shadow-2xl rounded-lg"
-                                        playsInline
-                                    />
-                                </div>
+                                    {/* Video Layer (fallback mode) */}
+                                    {videoUrl && (
+                                        <div
+                                            className="absolute inset-0 flex items-center justify-center"
+                                            style={{
+                                                padding: backgroundImage ? `${padding}px` : 0
+                                            }}
+                                        >
+                                            <video
+                                                ref={videoRef}
+                                                src={videoUrl}
+                                                className="max-w-full max-h-full object-contain shadow-2xl"
+                                                style={{ borderRadius: backgroundImage ? `${cornerRadius}px` : undefined }}
+                                                playsInline
+                                            />
+                                        </div>
+                                    )}
+                                </>
                             )}
 
                             {/* Processing overlay */}
